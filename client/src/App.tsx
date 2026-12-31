@@ -1768,6 +1768,7 @@ function ProfileView({ me, nav, canContribute }: { me: Me; nav: Navigate; canCon
         )}
       </form>
       <ChangePasswordBox />
+      {canContribute && <RedeemCodeBox me={me} />}
       <div className="mt-6 flex flex-wrap gap-3 text-sm">
         {me.id && (
           <button type="button" className="wiki-link" onClick={() => nav({ kind: "user", userId: me.id })}>
@@ -1838,6 +1839,235 @@ function UserView({ userId, nav }: { userId: string; nav: Navigate }) {
         </>
       )}
     </div>
+  );
+}
+
+// ---------- Códigos temporários de convite ----------
+
+type InviteCode = ApiResponse<typeof api, "listInviteCodes">["codes"][number];
+
+const INVITE_STATUS_LABEL: Record<InviteCode["status"], string> = {
+  ativo: "Ativo", expirado: "Expirado", revogado: "Revogado", esgotado: "Esgotado",
+};
+
+function InviteCodesPanel({ isBureaucrat }: { isBureaucrat: boolean }) {
+  const queryClient = useQueryClient();
+  const [role, setRole] = useState<Role>("revisor");
+  const [expiresInHours, setExpiresInHours] = useState(24);
+  const [maxUses, setMaxUses] = useState(1);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [created, setCreated] = useState<{ code: string; role: Role; maxUses: number; expiresAt: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const codesQ = useQuery({ queryKey: ["invite-codes"], queryFn: () => api.listInviteCodes({}) });
+  const createMut = useMutation({
+    mutationFn: () => api.createInviteCode({
+      role, expiresInHours, maxUses, note: note.trim(),
+    }),
+    onSuccess: (data) => {
+      setError(""); setCopied(false); setNote("");
+      setCreated(data);
+      queryClient.invalidateQueries();
+    },
+    onError: (e) => setError(errText(e)),
+  });
+  const revokeMut = useMutation({
+    mutationFn: (id: number) => api.revokeInviteCode({ id }),
+    onSuccess: () => { setError(""); queryClient.invalidateQueries(); },
+    onError: (e) => setError(errText(e)),
+  });
+
+  const codes = codesQ.data?.codes ?? [];
+
+  return (
+    <section aria-label="Códigos temporários de convite">
+      <h2 className="mt-8 border-b border-[var(--border-soft)] pb-2 font-serif text-2xl font-normal">
+        Códigos temporários de convite
+      </h2>
+      <p className="mt-2 max-w-2xl text-sm text-[var(--dim)]">
+        Gere um código para convidar alguém já com um cargo: quem se cadastrar com ele
+        (ou resgatá-lo no perfil, se já tiver conta) recebe o cargo escolhido. O código
+        tem validade e limite de usos, pode ser revogado a qualquer momento e só é
+        mostrado por completo uma vez, na criação — depois, só o prefixo aparece aqui.
+        {!isBureaucrat && " Como administrador, você gera códigos de editor e revisor; códigos de administrador e burocrata são gerados por burocratas."}
+      </p>
+      <ErrorNote message={error} />
+      {created && (
+        <div role="status" className="mt-3 max-w-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-emerald-950">
+          <p className="text-sm font-medium">
+            Código criado — copie agora, ele não será mostrado de novo:
+          </p>
+          <p className="mt-2 flex flex-wrap items-center gap-2">
+            <code className="break-all border border-emerald-300 bg-white px-2 py-1 mono-code text-sm">
+              {created.code}
+            </code>
+            <button type="button" className={btnGhost}
+              onClick={() => {
+                void navigator.clipboard?.writeText(created.code)
+                  .then(() => setCopied(true))
+                  .catch(() => setCopied(false));
+              }}>
+              {copied ? "Copiado ✓" : "Copiar código"}
+            </button>
+            <button type="button" className="text-sm wiki-link" onClick={() => setCreated(null)}>
+              Fechar
+            </button>
+          </p>
+          <p className="mt-2 text-xs">
+            Concede {ROLE_LABEL[created.role].toLowerCase()}, até {created.maxUses}{" "}
+            {created.maxUses === 1 ? "uso" : "usos"}, válido até {fmtDateTime(created.expiresAt)}.
+            Guarde e compartilhe como uma senha.
+          </p>
+        </div>
+      )}
+      <form className="mt-4 flex max-w-2xl flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 100) {
+            setError("O limite de usos precisa ser um número entre 1 e 100.");
+            return;
+          }
+          createMut.mutate();
+        }}>
+        <div>
+          <label htmlFor="convite-cargo" className="text-sm font-medium">Cargo concedido</label>
+          <select id="convite-cargo" value={role}
+            onChange={(e) => setRole(e.target.value as Role)}
+            className="mt-1 block rounded-sm border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-sm">
+            <option value="editor">Editor</option>
+            <option value="revisor">Revisor</option>
+            {isBureaucrat && <option value="administrador">Administrador</option>}
+            {isBureaucrat && <option value="burocrata">Burocrata</option>}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="convite-validade" className="text-sm font-medium">Validade</label>
+          <select id="convite-validade" value={expiresInHours}
+            onChange={(e) => setExpiresInHours(Number(e.target.value))}
+            className="mt-1 block rounded-sm border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-sm">
+            <option value={1}>1 hora</option>
+            <option value={24}>24 horas</option>
+            <option value={168}>7 dias</option>
+            <option value={720}>30 dias</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="convite-usos" className="text-sm font-medium">Usos máximos</label>
+          <input id="convite-usos" {...FIELDS.createInviteCode.maxUses} value={maxUses}
+            onChange={(e) => setMaxUses(Number(e.target.value))}
+            className="mt-1 block w-24 rounded-sm border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-sm" />
+        </div>
+        <div className="min-w-44 flex-1">
+          <label htmlFor="convite-nota" className="text-sm font-medium">Nota (opcional)</label>
+          <input id="convite-nota" {...FIELDS.createInviteCode.note} value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Ex.: para a equipe de revisão"
+            className="mt-1 block w-full rounded-sm border border-[var(--border)] bg-[var(--surface)] px-2 py-2 text-sm" />
+        </div>
+        <button type="submit" className={btnPrimary} disabled={createMut.isPending}>
+          {createMut.isPending ? "Gerando…" : "Gerar código"}
+        </button>
+      </form>
+
+      {codesQ.isPending ? (
+        <p className="py-4 text-sm text-[var(--dim)]">Carregando códigos…</p>
+      ) : codesQ.error ? (
+        <ErrorNote message={errText(codesQ.error)} />
+      ) : codes.length === 0 ? (
+        <p className="py-4 text-sm text-[var(--dim)]">Nenhum código gerado ainda.</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-[var(--border-soft)]">
+          {codes.map((c) => {
+            const canRevoke = c.status === "ativo"
+              && (isBureaucrat || ROLE_RANK[c.role] < ROLE_RANK.administrador);
+            return (
+              <li key={c.id} className="py-3 text-sm">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <code className="mono-code font-medium">{c.prefix}…</code>
+                  <RoleBadge role={c.role} />
+                  <span className={c.status === "ativo"
+                    ? "font-medium text-emerald-700"
+                    : "font-medium text-[var(--dim)]"}>
+                    {INVITE_STATUS_LABEL[c.status]}
+                  </span>
+                  <span className="text-[var(--dim)]">
+                    {c.usesCount}/{c.maxUses} {c.maxUses === 1 ? "uso" : "usos"}
+                  </span>
+                  {c.note && <span>“{c.note}”</span>}
+                  {canRevoke && (
+                    <button type="button" className={`${btnGhost} ml-auto`}
+                      disabled={revokeMut.isPending}
+                      aria-label={`Revogar código ${c.prefix}`}
+                      onClick={() => revokeMut.mutate(c.id)}>
+                      Revogar
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-[var(--dim)]">
+                  Gerado por {c.createdByName} em {fmtDateTime(c.createdAt)} · válido até {fmtDateTime(c.expiresAt)}
+                  {c.revokedAt && ` · revogado por ${c.revokedByName ?? "administração"} em ${fmtDateTime(c.revokedAt)}`}
+                </p>
+                {c.uses.length > 0 && (
+                  <p className="mt-1 text-xs text-[var(--dim)]">
+                    Usado por: {c.uses.map((u) => `${u.userName} (${fmtDateTime(u.usedAt)})`).join(", ")}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function RedeemCodeBox({ me }: { me: NonNullable<Me> }) {
+  const queryClient = useQueryClient();
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [granted, setGranted] = useState<Role | null>(null);
+  const mut = useMutation({
+    mutationFn: () => api.redeemInviteCode({ code: code.trim() }),
+    onSuccess: (data) => {
+      setError(""); setGranted(data.role); setCode("");
+      queryClient.invalidateQueries();
+    },
+    onError: (e) => { setGranted(null); setError(errText(e)); },
+  });
+  if (me.role === "burocrata" || me.blocked) return null;
+  return (
+    <form className="mt-8 max-w-2xl space-y-3 border border-[var(--border-soft)] bg-[var(--surface)] px-4 py-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!code.trim()) { setError("Cole o código de convite que você recebeu."); return; }
+        mut.mutate();
+      }}>
+      <h2 className="font-serif text-xl font-normal">Código de convite</h2>
+      <p className="text-sm text-[var(--dim)]">
+        Recebeu um código de convite da administração? Resgate aqui para receber o cargo
+        que ele concede. Seu cargo atual é {ROLE_LABEL[me.role].toLowerCase()}.
+      </p>
+      <ErrorNote message={error} />
+      {granted && (
+        <p role="status" className="border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+          Código resgatado: agora você é {ROLE_LABEL[granted].toLowerCase()}. 🎉
+        </p>
+      )}
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-56 flex-1">
+          <label htmlFor="resgatar-codigo" className="text-sm font-medium">Código de convite</label>
+          <input id="resgatar-codigo" {...FIELDS.redeemInviteCode.code} value={code}
+            onChange={(e) => setCode(e.target.value)}
+            autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            placeholder="convite-…"
+            className={`${inputCls} mt-1 mono-code text-sm`} />
+        </div>
+        <button type="submit" className={btnPrimary} disabled={mut.isPending}>
+          {mut.isPending ? "Resgatando…" : "Resgatar código"}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -1932,6 +2162,8 @@ function AdminView({ nav }: { nav: Navigate }) {
           </li>
         ))}
       </ul>
+
+      <InviteCodesPanel isBureaucrat={isBureaucrat} />
 
       <h2 className="mt-8 border-b border-[var(--border-soft)] pb-2 font-serif text-2xl font-normal">
         Artigos excluídos ({data.deleted.length})
@@ -2107,6 +2339,14 @@ function HelpView({ page, nav }: { page: HelpPage; nav: Navigate }) {
               <li><strong>Administrador</strong> — tudo do revisor, mais: excluir e restaurar artigos, proteger artigos totalmente, bloquear colaboradores e conceder os cargos de editor e revisor.</li>
               <li><strong>Burocrata</strong> — tudo do administrador, mais: conceder qualquer cargo, inclusive administrador e burocrata. Quem criou o espaço é burocrata.</li>
             </ul>
+            <h2>Códigos de convite</h2>
+            <p>
+              Administradores e burocratas podem gerar <strong>códigos temporários de convite</strong> no
+              painel de administração: cada código tem validade (de 1 hora a 30 dias), limite de usos e
+              concede um cargo a quem se cadastra com ele ou o resgata no perfil. Códigos que concedem
+              administrador ou burocrata só são gerados por burocratas, e qualquer código pode ser
+              revogado a qualquer momento. Se você recebeu um código, guarde-o como uma senha.
+            </p>
             <h2>Proteção de artigos</h2>
             <ul>
               <li><strong>Aberta</strong> — qualquer editor pode editar (o padrão).</li>
@@ -2307,17 +2547,19 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
         )}
         {isRegister && !showBootstrap && (
           <button type="button" className="text-xs wiki-link" onClick={() => setShowBootstrap(true)}>
-            Tenho um código de fundação
+            Tenho um código de fundação ou de convite
           </button>
         )}
         {isRegister && showBootstrap && (
           <div>
-            <label htmlFor="auth-fundacao" className="font-medium">Código de fundação</label>
+            <label htmlFor="auth-fundacao" className="font-medium">Código de fundação ou de convite</label>
             <input id="auth-fundacao" value={bootstrapToken} onChange={(e) => setBootstrapToken(e.target.value)}
               autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
               maxLength={200} className={`${inputCls} mt-1`} />
             <p className="mt-1 text-xs text-[var(--dim)]">
-              Só para a primeira conta de burocrata, criada por quem hospeda a wiki. Se você não recebeu um código, deixe vazio.
+              O código de fundação cria a primeira conta de burocrata, de quem hospeda a wiki.
+              Um código de convite temporário, gerado pela administração, já entra com o cargo
+              que ele concede. Se você não recebeu um código, deixe vazio — a conta comum é de editor.
             </p>
           </div>
         )}

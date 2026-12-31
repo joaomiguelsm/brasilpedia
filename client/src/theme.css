@@ -78,6 +78,9 @@
   body { font-family: var(--font-sans); }
 }
 
+/* Códigos de convite/fundação: monoespaçado para conferir caractere a caractere. */
+.mono-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
 .wiki-link { color: var(--accent); text-decoration: none; }
 .wiki-link:hover { text-decoration: underline; }
 .wiki-redlink { color: var(--redlink); text-decoration: none; }

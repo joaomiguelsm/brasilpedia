@@ -14,6 +14,7 @@ Uma wiki geral colaborativa, inspirada na Wikipédia, para artigos sobre qualque
   - Revisor: reverter edições, remover comentários, semiproteger artigos
   - Administrador: excluir/restaurar artigos, proteção total, bloquear colaboradores, conceder editor/revisor
   - Burocrata: conceder qualquer cargo (o dono do espaço é sempre burocrata)
+- **Códigos temporários de convite**: no painel de administração, administradores e burocratas geram códigos com validade (1 hora a 30 dias), limite de usos e cargo concedido, revogáveis a qualquer momento. Só o hash do código é guardado; o valor completo aparece uma vez, na criação, e a listagem mostra só o prefixo, quem gerou e quem usou. Quem se cadastra com um código (site público) ou o resgata no perfil já recebe o cargo.
 - **Proteção de artigos**: aberta, semiprotegida (revisor+) ou protegida (administrador+)
 - **Privacidade**: ninguém é identificado pelo nome real. Cada colaborador usa um pseudônimo único (com verificação de disponibilidade), pode tornar o perfil privado e esconder a lista de contribuições. Identificadores internos nunca são expostos; perfis usam IDs públicos opacos.
 - **Gerador de pseudônimos**: no cadastro e no perfil, o botão “Gerar pseudônimo” sugere nomes aleatórios estilo Reddit inspirados em autores brasileiros — sobrenome do autor + palavra temática da obra ou palavra engraçada + número opcional, ex.: `AssisCurioso_4821`, `LispectorSonhadora`, `RosaDoSertao_77`. É homenagem declarada, editável livremente, e dá para gerar de novo quantas vezes quiser.
@@ -48,7 +49,9 @@ com pseudônimo — o e-mail nunca é exibido. O cadastro tem confirmação de
 senha (os dois campos precisam coincidir, com indicador de força,
 requisitos visíveis e mostrar/ocultar) e o gerador de pseudônimos
 literários descrito acima. A primeira conta de burocrata é
-criada com um código de fundação guardado como segredo do Worker.
+criada com um código de fundação guardado como segredo do Worker;
+depois disso, novos cargos são concedidos com os códigos temporários
+de convite do painel de administração.
 
 Detalhes de arquitetura, limites do plano gratuito e passo a passo de
 deploy: [`cloudflare/README.md`](cloudflare/README.md).

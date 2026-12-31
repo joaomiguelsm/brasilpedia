@@ -46,9 +46,31 @@ Endereço atual: <https://livrepedia.joaoms-mattos.workers.dev>
 
 Quem hospeda a wiki se cadastra com o **código de fundação**
 (segredo `BOOTSTRAP_TOKEN` do Worker): na tela "Criar conta", clique em
-"Tenho um código de fundação" e cole o código. Essa conta vira burocrata;
-o código deixa de funcionar depois que já existe um burocrata. Guarde o
-código como uma senha e não o compartilhe.
+"Tenho um código de fundação ou de convite" e cole o código. Essa conta
+vira burocrata; o código deixa de funcionar depois que já existe um
+burocrata. Guarde o código como uma senha e não o compartilhe. Para
+trocar o código de fundação, basta atualizar o segredo
+(`wrangler secret put BOOTSTRAP_TOKEN`) — o antigo é revogado na hora.
+
+### Códigos temporários de convite
+
+Depois da primeira conta, o caminho normal são os **códigos temporários
+de convite**, gerados no painel de administração (Administração →
+"Códigos temporários de convite"), sem rebuild nem segredo novo:
+
+- Administradores geram códigos de editor/revisor; burocratas, de
+  qualquer cargo (inclusive administrador e burocrata).
+- Cada código tem validade configurável (1 hora, 24 horas, 7 ou 30
+  dias), limite de usos (1 a 100, uso único é o padrão), nota opcional
+  e pode ser **revogado a qualquer momento**.
+- O código completo (`convite-…`) é mostrado uma única vez, na criação;
+  no D1 fica só o SHA-256 dele. A listagem mostra só o prefixo, o
+  status (ativo/expirado/revogado/esgotado), quem gerou, quem usou e
+  quem revogou.
+- Quem se cadastra com um código já entra com o cargo concedido; quem já
+  tem conta resgata o código no perfil. Falhar no anti-robô não consome
+  o código — o uso só é registrado quando a conta é criada ou o resgate
+  é concluído.
 
 ## Como publicar (deploy)
 

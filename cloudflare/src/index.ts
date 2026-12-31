@@ -120,6 +120,59 @@ async function pseudonymSuggestion(env: Env, displayName: string, excludeUserId?
   }
   return null;
 }
+// ---- Códigos temporários de convite ----
+// Administradores geram códigos de editor/revisor; burocratas, de qualquer
+// cargo. Só o SHA-256 do código fica no D1 — o valor completo é mostrado
+// uma única vez, na criação, e a listagem mostra só o prefixo. O código de
+// fundação (segredo BOOTSTRAP_TOKEN) continua valendo para o primeiro
+// burocrata; depois disso, os códigos do painel são o caminho normal.
+
+interface InviteCodeRow {
+  id: number; code_hash: string; prefix: string; role: Role; note: string;
+  max_uses: number; uses_count: number;
+  created_by: string; created_by_name: string;
+  created_at: number; expires_at: number;
+  revoked_at: number | null; revoked_by_name: string | null;
+}
+
+function newInviteCode(): string {
+  const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  const buf = new Uint8Array(32);
+  crypto.getRandomValues(buf);
+  return `convite-${[...buf].map((b) => chars[b % chars.length]).join("")}`;
+}
+
+function inviteStatus(c: InviteCodeRow, now = Date.now()): "ativo" | "expirado" | "revogado" | "esgotado" {
+  if (c.revoked_at) return "revogado";
+  if (c.expires_at <= now) return "expirado";
+  if (c.uses_count >= c.max_uses) return "esgotado";
+  return "ativo";
+}
+
+async function inviteByCode(env: Env, code: string): Promise<InviteCodeRow | null> {
+  return await env.DB.prepare("SELECT * FROM invite_codes WHERE code_hash = ?")
+    .bind(await sha256Hex(code)).first<InviteCodeRow>() ?? null;
+}
+
+/**
+ * Consome um uso do código de forma atômica (só se continua ativo) e
+ * registra quem usou. Retorna false se o código deixou de valer.
+ */
+async function claimInviteUse(
+  env: Env, codeId: number, userId: string, userName: string,
+): Promise<boolean> {
+  const now = Date.now();
+  const claimed = await env.DB.prepare(
+    `UPDATE invite_codes SET uses_count = uses_count + 1
+     WHERE id = ? AND revoked_at IS NULL AND expires_at > ? AND uses_count < max_uses`,
+  ).bind(codeId, now).run();
+  if (!claimed.meta.changes) return false;
+  await env.DB.prepare(
+    "INSERT INTO invite_code_uses (code_id, user_id, user_name, used_at) VALUES (?, ?, ?, ?)",
+  ).bind(codeId, userId, userName, now).run();
+  return true;
+}
+
 function newPublicId(): string {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
   const buf = new Uint8Array(12);
@@ -264,8 +317,12 @@ async function handleAuth(env: Env, req: Request, path: string): Promise<Respons
         `Esse pseudônimo já está em uso.${suggestion ? ` Que tal ${suggestion}?` : " Gere outro no botão “Gerar pseudônimo”."}`,
       );
     }
-    // Código de fundação: promove a primeira conta a burocrata (dono da wiki).
+    // Código de fundação (primeira conta de burocrata, segredo do Worker) ou
+    // código temporário de convite (painel de administração, concede o cargo
+    // escolhido). Validados ANTES do Turnstile, mas o uso do convite só é
+    // consumido DEPOIS dele: falhar no anti-robô não queima o código.
     let role: Role = "editor";
+    let invite: InviteCodeRow | null = null;
     // Remove qualquer espaço (inclusive quebras de linha de um copiar-colar):
     // o código nunca contém espaços, e um espaço no meio o invalidaria.
     const bootstrap = typeof body.bootstrapToken === "string" ? body.bootstrapToken.replace(/\s+/g, "") : "";
@@ -273,16 +330,26 @@ async function handleAuth(env: Env, req: Request, path: string): Promise<Respons
       const anyBurocrata = await env.DB.prepare(
         "SELECT id FROM users WHERE role = 'burocrata' LIMIT 1",
       ).first();
-      if (!env.BOOTSTRAP_TOKEN || anyBurocrata || !timingSafeEqual(bootstrap, env.BOOTSTRAP_TOKEN)) {
-        throw new ApiError("Código de fundação inválido ou já utilizado.");
+      if (env.BOOTSTRAP_TOKEN && !anyBurocrata && timingSafeEqual(bootstrap, env.BOOTSTRAP_TOKEN)) {
+        role = "burocrata";
+      } else {
+        invite = await inviteByCode(env, bootstrap);
+        if (!invite || inviteStatus(invite) !== "ativo") {
+          throw new ApiError(bootstrap.startsWith("convite-")
+            ? "Código de convite inválido, expirado, revogado ou já esgotado."
+            : "Código de fundação inválido ou já utilizado.");
+        }
+        role = invite.role;
       }
-      role = "burocrata";
     }
     await verifyTurnstile(env, req, body.turnstileToken);
     const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
     const hash = await hashPassword(password, salt, PBKDF2_ITERATIONS);
     const now = Date.now();
     const id = `user:${randomToken(18)}`;
+    if (invite && !(await claimInviteUse(env, invite.id, id, displayName))) {
+      throw new ApiError("Código de convite inválido, expirado, revogado ou já esgotado.");
+    }
     await env.DB.prepare(
       `INSERT INTO users (id, public_id, email, password_hash, password_salt, password_iterations,
          display_name, bio, role, blocked, profile_public, show_contributions, created_at, updated_at)
@@ -834,6 +901,103 @@ const actions: Record<string, (env: Env, user: UserRow | null, args: Args) => Pr
       .bind(status, Date.now(), article.id).run();
     return { ok: true };
   },
+
+  // ---- Códigos temporários de convite ----
+
+  async createInviteCode(env, user, args) {
+    const me = requireRole(user, "administrador");
+    const role = str(args.role, 20) as Role;
+    if (!(role in ROLE_RANK)) throw new ApiError("Cargo inválido.");
+    if (ROLE_RANK[role] >= ROLE_RANK.administrador && me.role !== "burocrata") {
+      throw new ApiError("Só um burocrata pode gerar códigos que concedem administrador ou burocrata.", 403);
+    }
+    const expiresInHours = Number(args.expiresInHours);
+    if (!Number.isInteger(expiresInHours) || expiresInHours < 1 || expiresInHours > 720) {
+      throw new ApiError("A validade precisa ser entre 1 hora e 30 dias.");
+    }
+    const maxUses = Number(args.maxUses);
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 100) {
+      throw new ApiError("O limite de usos precisa ser um número entre 1 e 100.");
+    }
+    const code = newInviteCode();
+    const prefix = code.slice(0, 14);
+    const now = Date.now();
+    const expiresAt = now + expiresInHours * 3600 * 1000;
+    await env.DB.prepare(
+      `INSERT INTO invite_codes (code_hash, prefix, role, note, max_uses, uses_count,
+         created_by, created_by_name, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+    ).bind(await sha256Hex(code), prefix, role, str(args.note, 120), maxUses,
+      me.id, me.display_name, now, expiresAt).run();
+    return { code, prefix, role, maxUses, expiresAt: new Date(expiresAt).toISOString() };
+  },
+
+  async listInviteCodes(env, user) {
+    const me = requireRole(user, "administrador");
+    const { results: codes } = await env.DB.prepare(
+      "SELECT * FROM invite_codes ORDER BY id DESC LIMIT 200",
+    ).all<InviteCodeRow>();
+    const { results: uses } = await env.DB.prepare(
+      "SELECT code_id, user_name, used_at FROM invite_code_uses ORDER BY id ASC",
+    ).all<{ code_id: number; user_name: string; used_at: number }>();
+    const usesByCode = new Map<number, { userName: string; usedAt: string }[]>();
+    for (const u of uses) {
+      const list = usesByCode.get(u.code_id) ?? [];
+      list.push({ userName: u.user_name, usedAt: new Date(u.used_at).toISOString() });
+      usesByCode.set(u.code_id, list);
+    }
+    return {
+      myRole: me.role,
+      codes: codes.map((c) => ({
+        id: c.id, prefix: c.prefix, role: c.role, note: c.note,
+        maxUses: c.max_uses, usesCount: c.uses_count, status: inviteStatus(c),
+        createdByName: c.created_by_name,
+        createdAt: new Date(c.created_at).toISOString(),
+        expiresAt: new Date(c.expires_at).toISOString(),
+        revokedByName: c.revoked_by_name,
+        revokedAt: c.revoked_at ? new Date(c.revoked_at).toISOString() : null,
+        uses: usesByCode.get(c.id) ?? [],
+      })),
+    };
+  },
+
+  async revokeInviteCode(env, user, args) {
+    const me = requireRole(user, "administrador");
+    const code = await env.DB.prepare("SELECT * FROM invite_codes WHERE id = ?")
+      .bind(Number(args.id)).first<InviteCodeRow>();
+    if (!code) throw new ApiError("Código não encontrado.", 404);
+    if (code.revoked_at) throw new ApiError("Este código já foi revogado.");
+    if (ROLE_RANK[code.role] >= ROLE_RANK.administrador && me.role !== "burocrata") {
+      throw new ApiError("Só um burocrata pode revogar códigos que concedem administrador ou burocrata.", 403);
+    }
+    await env.DB.prepare(
+      "UPDATE invite_codes SET revoked_at = ?, revoked_by_name = ? WHERE id = ? AND revoked_at IS NULL",
+    ).bind(Date.now(), me.display_name, code.id).run();
+    return { ok: true };
+  },
+
+  async redeemInviteCode(env, user, args) {
+    const me = requireUser(user);
+    const clean = (typeof args.code === "string" ? args.code : "").replace(/\s+/g, "");
+    if (!clean) throw new ApiError("Cole o código de convite que você recebeu.");
+    const invite = await inviteByCode(env, clean);
+    if (!invite || inviteStatus(invite) !== "ativo") {
+      throw new ApiError("Código de convite inválido, expirado, revogado ou já esgotado.");
+    }
+    if (ROLE_RANK[invite.role] <= ROLE_RANK[me.role]) {
+      throw new ApiError("Seu cargo atual já é igual ou superior ao que este código concede — ele não foi consumido.");
+    }
+    const prior = await env.DB.prepare(
+      "SELECT id FROM invite_code_uses WHERE code_id = ? AND user_id = ?",
+    ).bind(invite.id, me.id).first();
+    if (prior) throw new ApiError("Você já usou este código.");
+    if (!(await claimInviteUse(env, invite.id, me.id, me.display_name))) {
+      throw new ApiError("Código de convite inválido, expirado, revogado ou já esgotado.");
+    }
+    await env.DB.prepare("UPDATE users SET role = ?, updated_at = ? WHERE id = ?")
+      .bind(invite.role, Date.now(), me.id).run();
+    return { role: invite.role };
+  },
 };
 
 // ---------- mídia (R2) ----------
@@ -980,7 +1144,7 @@ export default {
           ? json({ error: e.message }, e.status)
           : json({ error: e.message }, e.status);
       }
-      console.error("Erro inesperado:", e);
+      console.error("Erro inesperado:", e instanceof Error ? `${e.name}: ${e.message}` : String(e));
       return json({ error: "Algo deu errado no servidor. Tente de novo em instantes." }, 500);
     }
   },

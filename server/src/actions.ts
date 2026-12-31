@@ -102,6 +102,41 @@ async function requireRole(ctx: Ctx, min: Role): Promise<{ idn: Identity; user: 
   return c;
 }
 
+// ---- Códigos temporários de convite ----
+// Administradores geram códigos de editor/revisor; burocratas, de qualquer
+// cargo. Só o SHA-256 do código fica no banco — o valor completo é mostrado
+// uma única vez, na criação, e a listagem mostra só o prefixo.
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function newInviteCode(): string {
+  const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  const buf = new Uint8Array(32);
+  crypto.getRandomValues(buf);
+  return `convite-${[...buf].map((b) => chars[b % chars.length]).join("")}`;
+}
+
+type InviteCodeRow = typeof schema.inviteCodes.$inferSelect;
+
+function inviteStatus(c: InviteCodeRow, now = new Date()): "ativo" | "expirado" | "revogado" | "esgotado" {
+  if (c.revokedAt) return "revogado";
+  if (c.expiresAt.getTime() <= now.getTime()) return "expirado";
+  if (c.usesCount >= c.maxUses) return "esgotado";
+  return "ativo";
+}
+
+const inviteCodeSchema = z.object({
+  id: z.number(), prefix: z.string(), role: roleSchema, note: z.string(),
+  maxUses: z.number(), usesCount: z.number(),
+  status: z.enum(["ativo", "expirado", "revogado", "esgotado"]),
+  createdByName: z.string(), createdAt: z.string(), expiresAt: z.string(),
+  revokedByName: z.string().nullable(), revokedAt: z.string().nullable(),
+  uses: z.array(z.object({ userName: z.string(), usedAt: z.string() })),
+});
+
 export function slugify(title: string): string {
   return title
     .normalize("NFD")
@@ -874,6 +909,130 @@ export const Actions = {
         .where(eq(schema.articles.id, article.id));
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  // ---- Códigos temporários de convite ----
+
+  createInviteCode: defineAction({
+    description: "Gera um código temporário de convite com validade, limite de usos e cargo concedido (administrador ou superior; cargos de administrador/burocrata só por burocrata). O código completo é retornado uma única vez.",
+    request: z.object({
+      role: roleSchema,
+      expiresInHours: z.number().int().min(1).max(720),
+      maxUses: z.number().int().min(1).max(100),
+      note: z.string().trim().max(120).default(""),
+    }),
+    response: z.object({
+      code: z.string(), prefix: z.string(), role: roleSchema,
+      maxUses: z.number(), expiresAt: z.string(),
+    }),
+    async handler(ctx, args) {
+      const { user, role: myRole } = await requireRole(ctx, "administrador");
+      if (ROLE_RANK[args.role] >= ROLE_RANK.administrador && myRole !== "burocrata") {
+        throw new Error("Só um burocrata pode gerar códigos que concedem administrador ou burocrata.");
+      }
+      const code = newInviteCode();
+      const prefix = code.slice(0, 14);
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + args.expiresInHours * 3600 * 1000);
+      await ctx.db<typeof schema>().insert(schema.inviteCodes).values({
+        codeHash: await sha256Hex(code), prefix, role: args.role, note: args.note,
+        maxUses: args.maxUses, usesCount: 0,
+        createdBy: user.id, createdByName: user.displayName,
+        createdAt: now, expiresAt,
+      });
+      ctx.invalidateQueries();
+      return { code, prefix, role: args.role, maxUses: args.maxUses, expiresAt: expiresAt.toISOString() };
+    },
+  }),
+
+  listInviteCodes: defineAction({
+    description: "Lista os códigos de convite (só prefixo, nunca o valor completo), com status, quem gerou e quem usou (administrador ou superior).",
+    request: z.object({}),
+    response: z.object({ codes: z.array(inviteCodeSchema), myRole: roleSchema }),
+    async handler(ctx) {
+      const { role: myRole } = await requireRole(ctx, "administrador");
+      const db = ctx.db<typeof schema>();
+      const [codes, uses] = await Promise.all([
+        db.select().from(schema.inviteCodes).orderBy(desc(schema.inviteCodes.id)).limit(200),
+        db.select().from(schema.inviteCodeUses).orderBy(asc(schema.inviteCodeUses.id)),
+      ]);
+      const usesByCode = new Map<number, { userName: string; usedAt: string }[]>();
+      for (const u of uses) {
+        const list = usesByCode.get(u.codeId) ?? [];
+        list.push({ userName: u.userName, usedAt: u.usedAt.toISOString() });
+        usesByCode.set(u.codeId, list);
+      }
+      return {
+        myRole,
+        codes: codes.map((c) => ({
+          id: c.id, prefix: c.prefix, role: c.role, note: c.note,
+          maxUses: c.maxUses, usesCount: c.usesCount, status: inviteStatus(c),
+          createdByName: c.createdByName, createdAt: c.createdAt.toISOString(),
+          expiresAt: c.expiresAt.toISOString(),
+          revokedByName: c.revokedByName, revokedAt: c.revokedAt?.toISOString() ?? null,
+          uses: usesByCode.get(c.id) ?? [],
+        })),
+      };
+    },
+  }),
+
+  revokeInviteCode: defineAction({
+    description: "Revoga um código de convite a qualquer momento (administrador ou superior; códigos de administrador/burocrata só por burocrata).",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const { user, role: myRole } = await requireRole(ctx, "administrador");
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.inviteCodes)
+        .where(eq(schema.inviteCodes.id, args.id)).limit(1);
+      const code = rows[0];
+      if (!code) throw new Error("Código não encontrado.");
+      if (code.revokedAt) throw new Error("Este código já foi revogado.");
+      if (ROLE_RANK[code.role] >= ROLE_RANK.administrador && myRole !== "burocrata") {
+        throw new Error("Só um burocrata pode revogar códigos que concedem administrador ou burocrata.");
+      }
+      await db.update(schema.inviteCodes)
+        .set({ revokedAt: new Date(), revokedByName: user.displayName })
+        .where(eq(schema.inviteCodes.id, code.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  redeemInviteCode: defineAction({
+    description: "Resgata um código de convite e recebe o cargo que ele concede (sem rebaixar quem já tem cargo igual ou superior).",
+    request: z.object({ code: z.string().trim().min(1).max(200) }),
+    response: z.object({ role: roleSchema }),
+    async handler(ctx, args) {
+      const { user, role: myRole } = await requireContributor(ctx);
+      const db = ctx.db<typeof schema>();
+      const clean = args.code.replace(/\s+/g, "");
+      const rows = await db.select().from(schema.inviteCodes)
+        .where(eq(schema.inviteCodes.codeHash, await sha256Hex(clean))).limit(1);
+      const code = rows[0];
+      if (!code || inviteStatus(code) !== "ativo") {
+        throw new Error("Código de convite inválido, expirado, revogado ou já esgotado.");
+      }
+      if (ROLE_RANK[code.role] <= ROLE_RANK[myRole]) {
+        throw new Error("Seu cargo atual já é igual ou superior ao que este código concede — ele não foi consumido.");
+      }
+      const prior = await db.select().from(schema.inviteCodeUses)
+        .where(eq(schema.inviteCodeUses.codeId, code.id));
+      if (prior.some((u) => u.userId === user.id)) {
+        throw new Error("Você já usou este código.");
+      }
+      await db.insert(schema.inviteCodeUses).values({
+        codeId: code.id, userId: user.id, userName: user.displayName,
+      });
+      await db.update(schema.inviteCodes)
+        .set({ usesCount: code.usesCount + 1 })
+        .where(eq(schema.inviteCodes.id, code.id));
+      await db.update(schema.users)
+        .set({ role: code.role, updatedAt: new Date() })
+        .where(eq(schema.users.id, user.id));
+      ctx.invalidateQueries();
+      return { role: code.role };
     },
   }),
 } satisfies ActionsModule;
