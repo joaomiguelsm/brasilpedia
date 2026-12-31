@@ -280,7 +280,7 @@ export function App() {
             className="font-serif text-xl leading-none" aria-label="Página inicial da Brasilpédia">
             Brasil<span className="text-[var(--accent)]">pédia</span>
           </button>
-          <form onSubmit={submitSearch} className="order-3 flex w-full min-w-0 flex-1 sm:order-2 sm:w-auto" role="search">
+          <form onSubmit={submitSearch} className="order-3 flex w-full min-w-0 basis-full sm:order-2 sm:w-auto sm:basis-auto sm:flex-1" role="search">
             <label htmlFor="busca-topo" className="sr-only">Buscar na Brasilpédia</label>
             <input id="busca-topo" value={searchText} onChange={(e) => setSearchText(e.target.value)}
               placeholder="Buscar na Brasilpédia" className={`${inputCls} rounded-r-none`} />
