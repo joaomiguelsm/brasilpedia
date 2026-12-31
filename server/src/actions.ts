@@ -650,6 +650,37 @@ export const Actions = {
     },
   }),
 
+  checkPseudonym: defineAction({
+    description: "Verifica se um pseudônimo está livre (sem diferenciar maiúsculas ou acentos) e sugere uma variante com número se já estiver em uso.",
+    request: z.object({
+      displayName: z.string().trim().min(1).max(40),
+    }),
+    response: z.object({
+      available: z.boolean(),
+      suggestion: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const name = args.displayName.trim();
+      if (name.length < 2) return { available: false, suggestion: null };
+      const idn = identity(ctx);
+      const users = await ctx.db<typeof schema>().select().from(schema.users);
+      const taken = new Set(
+        users.filter((u) => u.id !== idn?.key).map((u) => normalize(u.displayName).replace(/\s+/g, " ")),
+      );
+      if (!taken.has(normalize(name).replace(/\s+/g, " "))) {
+        return { available: true, suggestion: null };
+      }
+      // Variante livre com sufixo numérico, no estilo Nome_4821.
+      for (let i = 0; i < 40; i++) {
+        const n = i < 25 ? 10 + Math.floor(Math.random() * 9990) : i - 23;
+        const suffix = `_${n}`;
+        const candidate = `${name.slice(0, 40 - suffix.length)}${suffix}`;
+        if (!taken.has(normalize(candidate))) return { available: false, suggestion: candidate };
+      }
+      return { available: false, suggestion: null };
+    },
+  }),
+
   updateProfile: defineAction({
     description: "Atualiza seu pseudônimo, bio e preferências de privacidade.",
     request: z.object({
@@ -661,6 +692,12 @@ export const Actions = {
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       const { user } = await requireContributor(ctx);
+      const others = await ctx.db<typeof schema>().select().from(schema.users);
+      const wanted = normalize(args.displayName).replace(/\s+/g, " ");
+      if (others.some((u) => u.id !== user.id
+        && normalize(u.displayName).replace(/\s+/g, " ") === wanted)) {
+        throw new Error("Esse pseudônimo já está em uso. Gere outro ou acrescente um número, ex.: Nome_4821.");
+      }
       await ctx.db<typeof schema>().update(schema.users).set({
         displayName: args.displayName, bio: args.bio,
         profilePublic: args.profilePublic, showContributions: args.showContributions,

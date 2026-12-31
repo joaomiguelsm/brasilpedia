@@ -15,7 +15,8 @@ Uma wiki geral colaborativa, inspirada na Wikipédia, para artigos sobre qualque
   - Administrador: excluir/restaurar artigos, proteção total, bloquear colaboradores, conceder editor/revisor
   - Burocrata: conceder qualquer cargo (o dono do espaço é sempre burocrata)
 - **Proteção de artigos**: aberta, semiprotegida (revisor+) ou protegida (administrador+)
-- **Privacidade**: ninguém é identificado pelo nome real. Cada colaborador usa um pseudônimo, pode tornar o perfil privado e esconder a lista de contribuições. Identificadores internos nunca são expostos; perfis usam IDs públicos opacos.
+- **Privacidade**: ninguém é identificado pelo nome real. Cada colaborador usa um pseudônimo único (com verificação de disponibilidade), pode tornar o perfil privado e esconder a lista de contribuições. Identificadores internos nunca são expostos; perfis usam IDs públicos opacos.
+- **Gerador de pseudônimos**: no cadastro e no perfil, o botão “Gerar pseudônimo” sugere nomes aleatórios estilo Reddit inspirados em autores brasileiros — sobrenome do autor + palavra temática da obra ou palavra engraçada + número opcional, ex.: `AssisCurioso_4821`, `LispectorSonhadora`, `RosaDoSertao_77`. É homenagem declarada, editável livremente, e dá para gerar de novo quantas vezes quiser.
 - **Licença**: toda publicação (artigo ou comentário) exige aceitar licenciar a contribuição sob CC BY-SA 4.0, com atribuição aos contribuidores pelo histórico de revisões.
 
 ## Estrutura
@@ -43,7 +44,10 @@ no login/cadastro), em <https://livrepedia.joaoms-mattos.workers.dev>.
 
 Ler é livre sem conta. Para contribuir, a pessoa cria uma conta gratuita
 (e-mail + senha com hash PBKDF2 e salt, sessão com cookie seguro) e assina
-com pseudônimo — o e-mail nunca é exibido. A primeira conta de burocrata é
+com pseudônimo — o e-mail nunca é exibido. O cadastro tem confirmação de
+senha (os dois campos precisam coincidir, com indicador de força,
+requisitos visíveis e mostrar/ocultar) e o gerador de pseudônimos
+literários descrito acima. A primeira conta de burocrata é
 criada com um código de fundação guardado como segredo do Worker.
 
 Detalhes de arquitetura, limites do plano gratuito e passo a passo de

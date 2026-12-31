@@ -232,6 +232,397 @@ const btnPrimary = "rounded-sm bg-[var(--accent)] px-4 py-2 text-sm font-medium 
 const btnGhost = "rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)] disabled:opacity-50";
 const inputCls = "w-full rounded-sm border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base text-[var(--text)]";
 
+// ---------- Gerador de pseudônimos (estilo Reddit, autores brasileiros) ----------
+// Combinação aleatória: sobrenome/nome de autor(a) brasileiro(a) + palavra
+// temática da obra ou palavra engraçada + número opcional, sem espaços:
+// AssisCurioso_4821, LispectorSonhadora, RosaDoSertao_77…
+// É homenagem declarada, não imitação: a tela deixa claro que é pseudônimo
+// gerado e a pessoa pode editar livremente.
+
+interface AuthorTheme { token: string; hint: string }
+interface AuthorSeed { token: string; full: string; themes: AuthorTheme[] }
+
+const AUTHOR_SEEDS: AuthorSeed[] = [
+  { token: "Assis", full: "Machado de Assis", themes: [
+    { token: "Curioso", hint: "o olhar curioso de Machado de Assis" },
+    { token: "DomCasmurro", hint: "Dom Casmurro, de Machado de Assis" },
+    { token: "OlhosDeRessaca", hint: "os “olhos de ressaca” da Capitu, de Machado de Assis" },
+    { token: "BrasCubas", hint: "Brás Cubas, de Machado de Assis" },
+    { token: "IroniaFina", hint: "a ironia fina de Machado de Assis" },
+  ] },
+  { token: "Lispector", full: "Clarice Lispector", themes: [
+    { token: "Sonhadora", hint: "o clima de sonho de Clarice Lispector" },
+    { token: "HoraDaEstrela", hint: "A Hora da Estrela, de Clarice Lispector" },
+    { token: "Macabea", hint: "Macabéa, de Clarice Lispector" },
+    { token: "AguaViva", hint: "Água Viva, de Clarice Lispector" },
+    { token: "Introspectiva", hint: "a introspecção de Clarice Lispector" },
+  ] },
+  { token: "Rosa", full: "Guimarães Rosa", themes: [
+    { token: "DoSertao", hint: "o sertão de Guimarães Rosa" },
+    { token: "GrandeSertao", hint: "Grande Sertão: Veredas, de Guimarães Rosa" },
+    { token: "Veredas", hint: "as veredas de Guimarães Rosa" },
+    { token: "Riobaldo", hint: "Riobaldo, de Guimarães Rosa" },
+    { token: "Travessia", hint: "“o que existe é travessia”, de Guimarães Rosa" },
+  ] },
+  { token: "Drummond", full: "Carlos Drummond de Andrade", themes: [
+    { token: "PedraNoCaminho", hint: "“no meio do caminho tinha uma pedra”, de Drummond" },
+    { token: "RosaDoPovo", hint: "A Rosa do Povo, de Drummond" },
+    { token: "PoetaDeItabira", hint: "Drummond, o poeta de Itabira" },
+    { token: "ClaroEnigma", hint: "Claro Enigma, de Drummond" },
+    { token: "Quadrilha", hint: "Quadrilha, poema de Drummond" },
+  ] },
+  { token: "Meireles", full: "Cecília Meireles", themes: [
+    { token: "OuIstoOuAquilo", hint: "Ou Isto ou Aquilo, de Cecília Meireles" },
+    { token: "MarAbsoluto", hint: "Mar Absoluto, de Cecília Meireles" },
+    { token: "Romanceiro", hint: "o Romanceiro da Inconfidência, de Cecília Meireles" },
+    { token: "PoetaDoMar", hint: "Cecília Meireles e o mar" },
+  ] },
+  { token: "Amado", full: "Jorge Amado", themes: [
+    { token: "CapitaoDeAreia", hint: "Capitães da Areia, de Jorge Amado" },
+    { token: "CravoECanela", hint: "Gabriela, Cravo e Canela, de Jorge Amado" },
+    { token: "DonaFlor", hint: "Dona Flor e Seus Dois Maridos, de Jorge Amado" },
+    { token: "Tieta", hint: "Tieta do Agreste, de Jorge Amado" },
+  ] },
+  { token: "Lobato", full: "Monteiro Lobato", themes: [
+    { token: "SitioAmarelo", hint: "o Sítio do Picapau Amarelo, de Monteiro Lobato" },
+    { token: "PicapauAmarelo", hint: "o Sítio do Picapau Amarelo, de Monteiro Lobato" },
+    { token: "Emilia", hint: "a Emília, de Monteiro Lobato" },
+    { token: "JecaTatu", hint: "o Jeca Tatu, de Monteiro Lobato" },
+  ] },
+  { token: "Ramos", full: "Graciliano Ramos", themes: [
+    { token: "VidasSecas", hint: "Vidas Secas, de Graciliano Ramos" },
+    { token: "Baleia", hint: "Baleia, a cachorra de Vidas Secas" },
+    { token: "SaoBernardo", hint: "São Bernardo, de Graciliano Ramos" },
+    { token: "SertaoSeco", hint: "o sertão seco de Graciliano Ramos" },
+  ] },
+  { token: "Barreto", full: "Lima Barreto", themes: [
+    { token: "TristeFim", hint: "Triste Fim de Policarpo Quaresma, de Lima Barreto" },
+    { token: "PolicarpoQuaresma", hint: "Policarpo Quaresma, de Lima Barreto" },
+    { token: "CronistaDoRio", hint: "Lima Barreto, cronista do Rio" },
+    { token: "Bruzundangas", hint: "Os Bruzundangas, de Lima Barreto" },
+  ] },
+  { token: "Carolina", full: "Carolina Maria de Jesus", themes: [
+    { token: "QuartoDeDespejo", hint: "Quarto de Despejo, de Carolina Maria de Jesus" },
+    { token: "DiarioDeBitita", hint: "Diário de Bitita, de Carolina Maria de Jesus" },
+    { token: "EscritoraDoDiario", hint: "o diário de Carolina Maria de Jesus" },
+  ] },
+  { token: "Evaristo", full: "Conceição Evaristo", themes: [
+    { token: "Escrevivencia", hint: "a escrevivência de Conceição Evaristo" },
+    { token: "OlhosDagua", hint: "Olhos d'Água, de Conceição Evaristo" },
+    { token: "BecosDaMemoria", hint: "Becos da Memória, de Conceição Evaristo" },
+    { token: "PonciaVicencio", hint: "Ponciá Vicêncio, de Conceição Evaristo" },
+  ] },
+  { token: "Suassuna", full: "Ariano Suassuna", themes: [
+    { token: "AutoDaCompadecida", hint: "O Auto da Compadecida, de Ariano Suassuna" },
+    { token: "JoaoGrilo", hint: "João Grilo, de Ariano Suassuna" },
+    { token: "PedraDoReino", hint: "A Pedra do Reino, de Ariano Suassuna" },
+    { token: "Armorial", hint: "o Movimento Armorial, de Ariano Suassuna" },
+  ] },
+  { token: "Queiroz", full: "Rachel de Queiroz", themes: [
+    { token: "Quinze", hint: "O Quinze, de Rachel de Queiroz" },
+    { token: "MariaMoura", hint: "Memorial de Maria Moura, de Rachel de Queiroz" },
+    { token: "CronistaCearense", hint: "Rachel de Queiroz, cronista cearense" },
+  ] },
+  { token: "Bandeira", full: "Manuel Bandeira", themes: [
+    { token: "VouMeEmbora", hint: "“Vou-me embora pra Pasárgada”, de Manuel Bandeira" },
+    { token: "Pasargada", hint: "Pasárgada, de Manuel Bandeira" },
+    { token: "Libertinagem", hint: "Libertinagem, de Manuel Bandeira" },
+    { token: "EstrelaDaManha", hint: "Estrela da Manhã, de Manuel Bandeira" },
+  ] },
+  { token: "Vinicius", full: "Vinicius de Moraes", themes: [
+    { token: "Soneto", hint: "os sonetos de Vinicius de Moraes" },
+    { token: "PoetaDoAmor", hint: "Vinicius de Moraes, poeta do amor" },
+    { token: "Orfeu", hint: "Orfeu da Conceição, de Vinicius de Moraes" },
+    { token: "SambaDaBencao", hint: "Samba da Bênção, de Vinicius de Moraes" },
+  ] },
+  { token: "Cabral", full: "João Cabral de Melo Neto", themes: [
+    { token: "Severino", hint: "Morte e Vida Severina, de João Cabral de Melo Neto" },
+    { token: "RioCapibaribe", hint: "o rio Capibaribe, de João Cabral de Melo Neto" },
+    { token: "EngenheiroDeVersos", hint: "João Cabral, o engenheiro de versos" },
+    { token: "PedraDoSono", hint: "Pedra do Sono, de João Cabral de Melo Neto" },
+  ] },
+  { token: "Telles", full: "Lygia Fagundes Telles", themes: [
+    { token: "Ciranda", hint: "Ciranda de Pedra, de Lygia Fagundes Telles" },
+    { token: "AntesDoBaileVerde", hint: "Antes do Baile Verde, de Lygia Fagundes Telles" },
+    { token: "SeminarioDosRatos", hint: "Seminário dos Ratos, de Lygia Fagundes Telles" },
+  ] },
+  { token: "Braga", full: "Rubem Braga", themes: [
+    { token: "Cronista", hint: "Rubem Braga, o cronista" },
+    { token: "SabiaELaranjeira", hint: "“O sabiá e a laranjeira”, de Rubem Braga" },
+    { token: "CronicaDoRio", hint: "as crônicas cariocas de Rubem Braga" },
+  ] },
+  { token: "Sabino", full: "Fernando Sabino", themes: [
+    { token: "EncontroMarcado", hint: "O Encontro Marcado, de Fernando Sabino" },
+    { token: "GrandeMentecapto", hint: "O Grande Mentecapto, de Fernando Sabino" },
+    { token: "CronistaMineiro", hint: "Fernando Sabino, cronista mineiro" },
+  ] },
+  { token: "Millor", full: "Millôr Fernandes", themes: [
+    { token: "Humor", hint: "o humor de Millôr Fernandes" },
+    { token: "FraseAfiada", hint: "as frases afiadas de Millôr Fernandes" },
+    { token: "Desenhista", hint: "Millôr Fernandes, desenhista e humorista" },
+  ] },
+  { token: "Prado", full: "Adélia Prado", themes: [
+    { token: "Bagagem", hint: "Bagagem, de Adélia Prado" },
+    { token: "PoesiaMineira", hint: "a poesia mineira de Adélia Prado" },
+    { token: "SolteOsCachorros", hint: "Solte os Cachorros, de Adélia Prado" },
+  ] },
+  { token: "Hilst", full: "Hilda Hilst", themes: [
+    { token: "Obscena", hint: "A Obscena Senhora D, de Hilda Hilst" },
+    { token: "CasaDoSol", hint: "a Casa do Sol, de Hilda Hilst" },
+    { token: "PoetaIntensa", hint: "a intensidade de Hilda Hilst" },
+  ] },
+  { token: "Nassar", full: "Raduan Nassar", themes: [
+    { token: "LavouraArcaica", hint: "Lavoura Arcaica, de Raduan Nassar" },
+    { token: "CopoDeColera", hint: "Um Copo de Cólera, de Raduan Nassar" },
+  ] },
+  { token: "Hatoum", full: "Milton Hatoum", themes: [
+    { token: "DoisIrmaos", hint: "Dois Irmãos, de Milton Hatoum" },
+    { token: "OrfaosDoEldorado", hint: "Órfãos do Eldorado, de Milton Hatoum" },
+    { token: "CinzasDoNorte", hint: "Cinzas do Norte, de Milton Hatoum" },
+  ] },
+  { token: "AnaMachado", full: "Ana Maria Machado", themes: [
+    { token: "BisaBia", hint: "Bisa Bia, Bisa Bel, de Ana Maria Machado" },
+    { token: "HistoriaAoContrario", hint: "História Meio ao Contrário, de Ana Maria Machado" },
+  ] },
+  { token: "Rocha", full: "Ruth Rocha", themes: [
+    { token: "MarceloMarmelo", hint: "Marcelo, Marmelo, Martelo, de Ruth Rocha" },
+    { token: "PalavraDeCrianca", hint: "Ruth Rocha e a palavra das crianças" },
+  ] },
+  { token: "Ziraldo", full: "Ziraldo", themes: [
+    { token: "MeninoMaluquinho", hint: "O Menino Maluquinho, de Ziraldo" },
+    { token: "PanelaNaCabeca", hint: "a panela na cabeça do Menino Maluquinho, de Ziraldo" },
+    { token: "TurmaDoPerere", hint: "a Turma do Pererê, de Ziraldo" },
+  ] },
+  { token: "Macunaima", full: "Mário de Andrade", themes: [
+    { token: "HeroiSemCarater", hint: "Macunaíma, o herói sem nenhum caráter, de Mário de Andrade" },
+    { token: "PauliceiaDesvairada", hint: "Pauliceia Desvairada, de Mário de Andrade" },
+  ] },
+];
+
+// Palavras engraçadas para misturar com o sobrenome do autor, bem no
+// espírito “Quiet_Giraffe”: bichos, comidas e jeitos brasileiros.
+const FUNNY_WORDS: string[] = [
+  "Capivara", "Tatu", "Arara", "Sabia", "Jacare", "Onca", "Tamandua", "Boto",
+  "Tucano", "Jabuticaba", "IpeAmarelo", "PaoDeQueijo", "Brigadeiro", "Feijoada",
+  "CafePassado", "Curioso", "Sonhador", "Distraido", "Teimoso", "Preguicoso",
+  "Apressado", "Calmo", "Barulhento", "Silencioso", "Inventivo", "Nostalgico",
+  "Aventureiro", "Desastrado", "Serelepe", "Tagarela", "Madrugador", "Noturno",
+  "Lunar", "Sertanejo", "Praieiro", "Leitor", "Rabiscador", "ContadorDeCausos",
+];
+
+function pick<T>(arr: readonly T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)] as T;
+}
+
+interface PseudonymSuggestion { name: string; hint: string }
+
+function generatePseudonym(previous: string): PseudonymSuggestion {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const author = pick(AUTHOR_SEEDS);
+    const roll = Math.random();
+    let second: string;
+    let hint: string;
+    if (roll < 0.55) {
+      const theme = pick(author.themes);
+      second = theme.token;
+      hint = `Inspirado em ${theme.hint}.`;
+    } else if (roll < 0.85) {
+      second = pick(FUNNY_WORDS);
+      hint = `${author.full} + “${second}”, porque sim — combinação aleatória em homenagem.`;
+    } else {
+      // Mistura autores: sobrenome de um, tema da obra de outro.
+      const other = pick(AUTHOR_SEEDS.filter((a) => a.token !== author.token));
+      const theme = pick(other.themes);
+      second = theme.token;
+      hint = `Mistura de ${author.full} com ${theme.hint}.`;
+    }
+    const separator = Math.random() < 0.3 ? "_" : "";
+    let name = `${author.token}${separator}${second}`;
+    if (Math.random() < 0.45) {
+      const digits = pick([2, 2, 3, 4]);
+      const n = Math.floor(Math.random() * (10 ** digits - 10 ** (digits - 1))) + 10 ** (digits - 1);
+      name = `${name}_${n}`;
+    }
+    if (name.length <= 40 && name !== previous) return { name, hint };
+  }
+  return { name: `AssisCurioso_${1000 + Math.floor(Math.random() * 9000)}`, hint: "Inspirado em Machado de Assis." };
+}
+
+type PseudonymStatus =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "available" }
+  | { kind: "taken"; suggestion: string | null }
+  | { kind: "unknown" };
+
+function PseudonymField({ id, value, onChange, disabled, autoComplete }: {
+  id: string; value: string; onChange: (v: string) => void;
+  disabled?: boolean; autoComplete?: string;
+}) {
+  const [hint, setHint] = useState("");
+  const [status, setStatus] = useState<PseudonymStatus>({ kind: "idle" });
+  const checkSeq = useRef(0);
+
+  useEffect(() => {
+    const name = value.trim();
+    if (name.length < 2) { setStatus({ kind: "idle" }); return; }
+    setStatus({ kind: "checking" });
+    const seq = ++checkSeq.current;
+    const timer = setTimeout(() => {
+      api.checkPseudonym({ displayName: name })
+        .then((r) => {
+          if (checkSeq.current !== seq) return;
+          setStatus(r.available
+            ? { kind: "available" }
+            : { kind: "taken", suggestion: r.suggestion });
+        })
+        .catch(() => { if (checkSeq.current === seq) setStatus({ kind: "unknown" }); });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [value]);
+
+  const generate = () => {
+    const suggestion = generatePseudonym(value.trim());
+    setHint(suggestion.hint);
+    onChange(suggestion.name);
+  };
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label htmlFor={id} className="font-medium">Pseudônimo</label>
+        <button type="button" className={`${btnGhost} px-2.5 py-1 text-xs`}
+          disabled={disabled} onClick={generate}
+          aria-label="Gerar pseudônimo aleatório inspirado em autores brasileiros">
+          🎲 Gerar pseudônimo
+        </button>
+      </div>
+      <input id={id} {...FIELDS.checkPseudonym.displayName} value={value} disabled={disabled}
+        onChange={(e) => { setHint(""); onChange(e.target.value.slice(0, 40)); }}
+        autoComplete={autoComplete}
+        autoCapitalize="off" autoCorrect="off" spellCheck={false}
+        placeholder="Ex.: AssisCurioso_4821 — ou gere um no botão acima"
+        className={`${inputCls} mt-1`} aria-describedby={`${id}-ajuda`} />
+      <div id={`${id}-ajuda`} aria-live="polite" className="mt-1 text-xs">
+        {hint && (
+          <p className="text-[var(--dim)]">
+            💡 {hint} É só um pseudônimo gerado em homenagem — não é a pessoa de
+            verdade, e você pode editar ou gerar outro quantas vezes quiser.
+          </p>
+        )}
+        {status.kind === "checking" && <p className="text-[var(--dim)]">Verificando disponibilidade…</p>}
+        {status.kind === "available" && (
+          <p className="font-medium text-emerald-700">✓ Pseudônimo disponível.</p>
+        )}
+        {status.kind === "taken" && (
+          <p className="text-[var(--danger)]">
+            Esse pseudônimo já está em uso.{" "}
+            {status.suggestion && (
+              <button type="button" className="wiki-link"
+                onClick={() => { setHint(""); onChange(status.suggestion as string); }}>
+                Usar {status.suggestion}
+              </button>
+            )}{" "}
+            ou gere outro no botão acima.
+          </p>
+        )}
+        {status.kind === "unknown" && (
+          <p className="text-[var(--dim)]">Não deu para verificar a disponibilidade agora; ela é conferida ao enviar.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------- Senha: força, requisitos e mostrar/ocultar ----------
+
+function passwordChecks(pw: string) {
+  return {
+    length: pw.length >= 10,
+    lower: /[a-zà-öø-ÿ]/.test(pw),
+    upper: /[A-ZÀ-ÖØ-Þ]/.test(pw),
+    digit: /\d/.test(pw),
+    symbol: /[^A-Za-zÀ-ÖØ-öø-ÿ0-9\s]/.test(pw),
+  };
+}
+
+function passwordStrength(pw: string): { score: number; label: string } {
+  if (!pw) return { score: 0, label: "" };
+  const c = passwordChecks(pw);
+  const classes = [c.lower, c.upper, c.digit, c.symbol].filter(Boolean).length;
+  let score = 0;
+  if (c.length) score++;
+  if (pw.length >= 14) score++;
+  if (classes >= 3) score++;
+  if (classes === 4 || pw.length >= 20) score++;
+  if (/^(.)\1+$/.test(pw) || /^(0123|1234|abcd|senha|password)/i.test(pw)) score = Math.min(score, 1);
+  const label = score <= 1 ? "Fraca" : score === 2 ? "Razoável" : score === 3 ? "Boa" : "Forte";
+  return { score, label };
+}
+
+function PasswordField({ id, label, value, onChange, autoComplete, showStrength }: {
+  id: string; label: string; value: string; onChange: (v: string) => void;
+  autoComplete: string; showStrength?: boolean;
+}) {
+  const [show, setShow] = useState(false);
+  const strength = passwordStrength(value);
+  const checks = passwordChecks(value);
+  const barColors = ["bg-[var(--danger)]", "bg-[var(--danger)]", "bg-amber-500", "bg-emerald-500", "bg-emerald-600"];
+  const requirements: [boolean, string][] = [
+    [checks.length, "pelo menos 10 caracteres (obrigatório)"],
+    [checks.lower && checks.upper, "letras maiúsculas e minúsculas"],
+    [checks.digit, "um número"],
+    [checks.symbol, "um símbolo (ex.: ! @ # ?)"],
+  ];
+  return (
+    <div>
+      <label htmlFor={id} className="font-medium">{label}</label>
+      <div className="mt-1 flex">
+        <input id={id} type={show ? "text" : "password"} value={value}
+          onChange={(e) => onChange(e.target.value)}
+          autoComplete={autoComplete} maxLength={200}
+          className={`${inputCls} rounded-r-none`} />
+        <button type="button" className={`${btnGhost} shrink-0 rounded-l-none border-l-0`}
+          aria-pressed={show} aria-label={`${show ? "Ocultar" : "Mostrar"} ${label.toLowerCase()}`}
+          onClick={() => setShow((s) => !s)}>
+          {show ? "Ocultar" : "Mostrar"}
+        </button>
+      </div>
+      {showStrength && value.length > 0 && (
+        <div className="mt-2" aria-live="polite">
+          <div className="flex items-center gap-2">
+            <div className="flex flex-1 gap-1" role="img"
+              aria-label={`Força da senha: ${strength.label}`}>
+              {[1, 2, 3, 4].map((i) => (
+                <span key={i} className={`h-1.5 flex-1 rounded-full ${
+                  i <= Math.max(strength.score, 1) ? barColors[strength.score] : "bg-[var(--border-soft)]"
+                }`} />
+              ))}
+            </div>
+            <span className="text-xs font-medium">Força: {strength.label}</span>
+          </div>
+          <ul className="mt-1.5 space-y-0.5 text-xs text-[var(--dim)]">
+            {requirements.map(([ok, text]) => (
+              <li key={text} className={ok ? "text-emerald-700" : undefined}>
+                {ok ? "✓" : "○"} {text}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs text-[var(--dim)]">
+            Só o tamanho é obrigatório; os outros itens deixam a senha mais forte.
+            Guardamos só uma impressão digital da senha (hash com salt), nunca a senha em si.
+          </p>
+        </div>
+      )}
+      {showStrength && value.length === 0 && (
+        <p className="mt-1 text-xs text-[var(--dim)]">
+          Pelo menos 10 caracteres. Misturar maiúsculas, números e símbolos deixa a senha mais forte.
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ---------- App ----------
 
 export function App() {
@@ -1341,11 +1732,12 @@ function ProfileView({ me, nav, canContribute }: { me: Me; nav: Navigate; canCon
           saveMut.mutate();
         }}>
         <div>
-          <label htmlFor="pseudonimo" className="font-medium">Pseudônimo</label>
-          <input id="pseudonimo" {...FIELDS.updateProfile.displayName} value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)} disabled={!canContribute}
-            className={`${inputCls} mt-1`} />
-          <p className="mt-1 text-xs text-[var(--dim)]">Pode ser qualquer nome inventado. Não precisa ser seu nome de verdade.</p>
+          <PseudonymField id="pseudonimo" value={displayName}
+            onChange={setDisplayName} disabled={!canContribute} autoComplete="nickname" />
+          <p className="mt-1 text-xs text-[var(--dim)]">
+            Pode ser qualquer nome inventado — não precisa ser seu nome de verdade.
+            Sem ideia? Gere um inspirado em autores brasileiros, no estilo AssisCurioso_4821.
+          </p>
         </div>
         <div>
           <label htmlFor="bio" className="font-medium">Sobre você (opcional)</label>
@@ -1832,6 +2224,7 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
   const { turnstileSiteKey } = useContext(AuthModeContext);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [bootstrapToken, setBootstrapToken] = useState("");
   const [showBootstrap, setShowBootstrap] = useState(false);
@@ -1846,7 +2239,7 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
   const mut = useMutation({
     mutationFn: async () => isRegister
       ? await authApi.register({
-          email: email.trim(), password, displayName: displayName.trim(),
+          email: email.trim(), password, passwordConfirm, displayName: displayName.trim(),
           bootstrapToken: bootstrapToken.trim() || undefined,
           turnstileToken: turnstileToken || undefined,
         })
@@ -1861,9 +2254,16 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    // Todas as validações locais acontecem ANTES do envio: assim um erro de
+    // digitação (ex.: senhas diferentes) não consome o token anti-robô,
+    // que é de uso único.
+    if (isRegister && displayName.trim().length < 2) { setError("Escolha um pseudônimo com pelo menos 2 caracteres — ou gere um no botão “Gerar pseudônimo”."); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError("Informe um e-mail válido."); return; }
     if (password.length < 10) { setError("A senha precisa de pelo menos 10 caracteres."); return; }
-    if (isRegister && displayName.trim().length < 2) { setError("Escolha um pseudônimo com pelo menos 2 caracteres."); return; }
+    if (isRegister && password !== passwordConfirm) {
+      setError("As senhas não coincidem. Confira os dois campos e tente de novo — a verificação anti-robô não foi usada.");
+      return;
+    }
     if (turnstileSiteKey && !turnstileToken) { setError("Complete a verificação anti-robô abaixo."); return; }
     setError("");
     mut.mutate();
@@ -1882,29 +2282,29 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
       <ErrorNote message={error} />
       <form onSubmit={submit} className="mt-5 space-y-4 border border-[var(--border-soft)] bg-[var(--surface)] px-5 py-5">
         {isRegister && (
-          <div>
-            <label htmlFor="auth-pseudonimo" className="font-medium">Pseudônimo</label>
-            <input id="auth-pseudonimo" value={displayName} onChange={(e) => setDisplayName(e.target.value)}
-              autoComplete="nickname" maxLength={40} placeholder="Como você quer assinar suas edições"
-              className={`${inputCls} mt-1`} />
-          </div>
+          <PseudonymField id="auth-pseudonimo" value={displayName}
+            onChange={setDisplayName} autoComplete="nickname" />
         )}
         <div>
           <label htmlFor="auth-email" className="font-medium">E-mail</label>
           <input id="auth-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
             autoComplete="email" maxLength={254} className={`${inputCls} mt-1`} />
         </div>
-        <div>
-          <label htmlFor="auth-senha" className="font-medium">Senha</label>
-          <input id="auth-senha" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-            autoComplete={isRegister ? "new-password" : "current-password"} maxLength={200}
-            className={`${inputCls} mt-1`} />
-          {isRegister && (
-            <p className="mt-1 text-xs text-[var(--dim)]">
-              Pelo menos 10 caracteres. Guardamos só uma impressão digital da senha (hash com salt), nunca a senha em si.
+        <PasswordField id="auth-senha" label="Senha" value={password} onChange={setPassword}
+          autoComplete={isRegister ? "new-password" : "current-password"}
+          showStrength={isRegister} />
+        {isRegister && (
+          <div>
+            <PasswordField id="auth-senha-confirmar" label="Confirmar senha"
+              value={passwordConfirm} onChange={setPasswordConfirm}
+              autoComplete="new-password" />
+            <p aria-live="polite" className="mt-1 text-xs">
+              {passwordConfirm.length > 0 && (password === passwordConfirm
+                ? <span className="font-medium text-emerald-700">✓ As senhas coincidem.</span>
+                : <span className="text-[var(--danger)]">As senhas ainda não coincidem.</span>)}
             </p>
-          )}
-        </div>
+          </div>
+        )}
         {isRegister && !showBootstrap && (
           <button type="button" className="text-xs wiki-link" onClick={() => setShowBootstrap(true)}>
             Tenho um código de fundação
@@ -1951,11 +2351,14 @@ function ChangePasswordBox() {
   const { authMode } = useContext(AuthModeContext);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [nextConfirm, setNextConfirm] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
   const mut = useMutation({
-    mutationFn: () => authApi.changePassword({ currentPassword: current, newPassword: next }),
-    onSuccess: () => { setDone(true); setError(""); setCurrent(""); setNext(""); },
+    mutationFn: () => authApi.changePassword({
+      currentPassword: current, newPassword: next, passwordConfirm: nextConfirm,
+    }),
+    onSuccess: () => { setDone(true); setError(""); setCurrent(""); setNext(""); setNextConfirm(""); },
     onError: (e) => { setDone(false); setError(errText(e)); },
   });
   if (authMode !== "cloudflare") return null;
@@ -1964,20 +2367,24 @@ function ChangePasswordBox() {
       onSubmit={(e) => {
         e.preventDefault();
         if (next.length < 10) { setError("A nova senha precisa de pelo menos 10 caracteres."); return; }
+        if (next !== nextConfirm) { setError("As senhas novas não coincidem. Confira os dois campos."); return; }
         mut.mutate();
       }}>
       <h2 className="font-serif text-xl font-normal">Trocar senha</h2>
       <ErrorNote message={error} />
       {done && <p role="status" className="border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">Senha trocada. Outras sessões foram encerradas.</p>}
+      <PasswordField id="senha-atual" label="Senha atual" value={current} onChange={setCurrent}
+        autoComplete="current-password" />
+      <PasswordField id="senha-nova" label="Nova senha" value={next} onChange={setNext}
+        autoComplete="new-password" showStrength />
       <div>
-        <label htmlFor="senha-atual" className="font-medium">Senha atual</label>
-        <input id="senha-atual" type="password" value={current} onChange={(e) => setCurrent(e.target.value)}
-          autoComplete="current-password" maxLength={200} className={`${inputCls} mt-1`} />
-      </div>
-      <div>
-        <label htmlFor="senha-nova" className="font-medium">Nova senha</label>
-        <input id="senha-nova" type="password" value={next} onChange={(e) => setNext(e.target.value)}
-          autoComplete="new-password" maxLength={200} className={`${inputCls} mt-1`} />
+        <PasswordField id="senha-nova-confirmar" label="Confirmar nova senha"
+          value={nextConfirm} onChange={setNextConfirm} autoComplete="new-password" />
+        <p aria-live="polite" className="mt-1 text-xs">
+          {nextConfirm.length > 0 && (next === nextConfirm
+            ? <span className="font-medium text-emerald-700">✓ As senhas coincidem.</span>
+            : <span className="text-[var(--danger)]">As senhas ainda não coincidem.</span>)}
+        </p>
       </div>
       <button type="submit" className={btnPrimary} disabled={mut.isPending}>
         {mut.isPending ? "Trocando…" : "Trocar senha"}

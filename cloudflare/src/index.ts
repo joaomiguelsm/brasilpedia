@@ -98,6 +98,28 @@ function slugify(title: string): string {
 function normalize(s: string): string {
   return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }
+function normalizePseudonym(s: string): string {
+  return normalize(s.trim()).replace(/\s+/g, " ");
+}
+/** Pseudônimos são únicos (sem diferenciar maiúsculas/acentos). */
+async function pseudonymTaken(
+  env: Env, displayName: string, excludeUserId?: string,
+): Promise<boolean> {
+  const { results } = await env.DB.prepare("SELECT id, display_name FROM users")
+    .all<{ id: string; display_name: string }>();
+  const wanted = normalizePseudonym(displayName);
+  return results.some((u) => u.id !== excludeUserId
+    && normalizePseudonym(u.display_name) === wanted);
+}
+async function pseudonymSuggestion(env: Env, displayName: string, excludeUserId?: string): Promise<string | null> {
+  for (let i = 0; i < 40; i++) {
+    const n = i < 25 ? 10 + Math.floor(Math.random() * 9990) : i - 23;
+    const suffix = `_${n}`;
+    const candidate = `${displayName.slice(0, 40 - suffix.length)}${suffix}`;
+    if (!(await pseudonymTaken(env, candidate, excludeUserId))) return candidate;
+  }
+  return null;
+}
 function newPublicId(): string {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
   const buf = new Uint8Array(12);
@@ -219,15 +241,29 @@ async function handleAuth(env: Env, req: Request, path: string): Promise<Respons
   if (path === "/api/auth/register") {
     const email = str(body.email, 254).toLowerCase();
     const password = typeof body.password === "string" ? body.password : "";
-    const displayName = str(body.displayName, 40);
+    const passwordConfirm = typeof body.passwordConfirm === "string" ? body.passwordConfirm : "";
+    const rawDisplayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
+    const displayName = rawDisplayName.slice(0, 40);
     validateEmailPassword(email, password);
+    // Confirmação de senha conferida no servidor também, ANTES do Turnstile:
+    // erro de digitação não pode consumir o token anti-robô (uso único).
+    if (password !== passwordConfirm) {
+      throw new ApiError("As senhas não coincidem. Confira os dois campos e tente de novo.");
+    }
+    if (rawDisplayName.length > 40) throw new ApiError("O pseudônimo pode ter no máximo 40 caracteres.");
     if (displayName.length < 2) throw new ApiError("Escolha um pseudônimo com pelo menos 2 caracteres.");
     await rateLimit(env, `register:${ip}`, 10, 3600 * 1000);
     // Validações baratas ANTES do Turnstile: o token é de uso único, então
-    // consumi-lo e só depois recusar por e-mail/código faria a nova
-    // tentativa falhar na verificação anti-robô (timeout-or-duplicate).
+    // consumi-lo e só depois recusar por e-mail/código/pseudônimo faria a
+    // nova tentativa falhar na verificação anti-robô (timeout-or-duplicate).
     const existing = await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first();
     if (existing) throw new ApiError("Já existe uma conta com esse e-mail. Tente entrar.");
+    if (await pseudonymTaken(env, displayName)) {
+      const suggestion = await pseudonymSuggestion(env, displayName);
+      throw new ApiError(
+        `Esse pseudônimo já está em uso.${suggestion ? ` Que tal ${suggestion}?` : " Gere outro no botão “Gerar pseudônimo”."}`,
+      );
+    }
     // Código de fundação: promove a primeira conta a burocrata (dono da wiki).
     let role: Role = "editor";
     // Remove qualquer espaço (inclusive quebras de linha de um copiar-colar):
@@ -293,6 +329,9 @@ async function handleAuth(env: Env, req: Request, path: string): Promise<Respons
     const next = typeof body.newPassword === "string" ? body.newPassword : "";
     if (next.length < 10 || next.length > 200) {
       throw new ApiError("A nova senha precisa ter entre 10 e 200 caracteres.");
+    }
+    if (typeof body.passwordConfirm === "string" && body.passwordConfirm !== next) {
+      throw new ApiError("As senhas novas não coincidem. Confira os dois campos.");
     }
     await rateLimit(env, `change-password:${user.id}`, 10, 3600 * 1000);
     const hash = await hashPassword(current, user.password_salt ?? b64(new Uint8Array(16)),
@@ -652,10 +691,27 @@ const actions: Record<string, (env: Env, user: UserRow | null, args: Args) => Pr
     return { slug: row?.slug ?? null };
   },
 
+  async checkPseudonym(env, user, args) {
+    const displayName = str(args.displayName, 40);
+    if (displayName.length < 2) return { available: false, suggestion: null };
+    if (!(await pseudonymTaken(env, displayName, user?.id))) {
+      return { available: true, suggestion: null };
+    }
+    return {
+      available: false,
+      suggestion: await pseudonymSuggestion(env, displayName, user?.id),
+    };
+  },
+
   async updateProfile(env, user, args) {
     const u = requireUser(user);
-    const displayName = str(args.displayName, 40);
+    const rawDisplayName = typeof args.displayName === "string" ? args.displayName.trim() : "";
+    if (rawDisplayName.length > 40) throw new ApiError("O pseudônimo pode ter no máximo 40 caracteres.");
+    const displayName = rawDisplayName;
     if (displayName.length < 2) throw new ApiError("Use pelo menos 2 caracteres no pseudônimo.");
+    if (await pseudonymTaken(env, displayName, u.id)) {
+      throw new ApiError("Esse pseudônimo já está em uso. Gere outro ou acrescente um número, ex.: Nome_4821.");
+    }
     await env.DB.prepare(
       `UPDATE users SET display_name = ?, bio = ?, profile_public = ?, show_contributions = ?,
          updated_at = ? WHERE id = ?`,
@@ -873,6 +929,33 @@ export default {
       if (path.startsWith("/media/")) {
         if (req.method !== "GET" && req.method !== "HEAD") throw new ApiError("Método não permitido.", 405);
         return await handleMediaGet(env, req, path);
+      }
+      // Bundle JS dividido em pedaços no build (cloudflare/build.mjs):
+      // /assets/app-<hash>.js remonta assets/piece-<hash>-NN.js em ordem.
+      const appBundle = /^\/assets\/app-([A-Za-z0-9_-]+)\.js$/.exec(path);
+      if (appBundle) {
+        if (req.method !== "GET" && req.method !== "HEAD") throw new ApiError("Método não permitido.", 405);
+        const parts: ArrayBuffer[] = [];
+        for (let i = 0; i < 64; i++) {
+          const piecePath = `/assets/piece-${appBundle[1]}-${String(i).padStart(2, "0")}.js`;
+          const piece = await env.ASSETS.fetch(new Request(new URL(piecePath, url.origin)));
+          const type = piece.headers.get("content-type") ?? "";
+          // Sem o pedaço, o fallback SPA devolve o index.html: é o fim.
+          if (!piece.ok || type.includes("text/html")) break;
+          parts.push(await piece.arrayBuffer());
+        }
+        if (!parts.length) throw new ApiError("Arquivo não encontrado.", 404);
+        const total = parts.reduce((n, p) => n + p.byteLength, 0);
+        const body = new Uint8Array(total);
+        let off = 0;
+        for (const p of parts) { body.set(new Uint8Array(p), off); off += p.byteLength; }
+        return new Response(req.method === "HEAD" ? null : body, {
+          headers: {
+            "content-type": "application/javascript; charset=utf-8",
+            "cache-control": "public, max-age=31536000, immutable",
+            "x-content-type-options": "nosniff",
+          },
+        });
       }
       // Interface (Static Assets). SPA: rotas desconhecidas caem no index.html
       // pela configuração not_found_handling do wrangler.jsonc.

@@ -25,12 +25,14 @@ export type { ApiRequest, ApiResponse } from "@hatch/space-sdk/client";
 // são oferecidas na interface (ver `authMode` em getHome).
 export interface AuthApi {
   register(args: {
-    email: string; password: string; displayName: string;
+    email: string; password: string; passwordConfirm: string; displayName: string;
     bootstrapToken?: string; turnstileToken?: string;
   }): Promise<{ ok: true }>;
   login(args: { email: string; password: string; turnstileToken?: string }): Promise<{ ok: true }>;
   logout(): Promise<{ ok: true }>;
-  changePassword(args: { currentPassword: string; newPassword: string }): Promise<{ ok: true }>;
+  changePassword(args: {
+    currentPassword: string; newPassword: string; passwordConfirm?: string;
+  }): Promise<{ ok: true }>;
 }
 
 const cloudflareOnly = async (): Promise<never> => {

@@ -11,7 +11,7 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/actions", "/api/*", "/media/*", "/", "/index.html"]
+    "run_worker_first": ["/actions", "/api/*", "/media/*", "/assets/app-*.js", "/", "/index.html"]
   },
   "d1_databases": [
     {

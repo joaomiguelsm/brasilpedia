@@ -26,6 +26,17 @@ Endereço atual: <https://livrepedia.joaoms-mattos.workers.dev>
   `nosniff`) na página e nas respostas da API/mídia.
 - O e-mail serve só para entrar: nunca é exibido. Contribuições são
   assinadas com pseudônimo, como no espaço Muse.
+- Cadastro com **confirmação de senha** (campo “Confirmar senha” conferido
+  na tela e no Worker antes do Turnstile, para erro de digitação não
+  consumir o token anti-robô), indicador de força, requisitos visíveis e
+  mostrar/ocultar senha. A troca de senha tem a mesma confirmação.
+- **Gerador de pseudônimos** estilo Reddit inspirado em autores
+  brasileiros (`AssisCurioso_4821`, `LispectorSonhadora`,
+  `RosaDoSertao_77`): sobrenome do autor + palavra temática da obra ou
+  palavra engraçada + número opcional, com verificação de disponibilidade
+  (`checkPseudonym`) e unicidade garantida no cadastro e no perfil
+  (sem diferenciar maiúsculas/acentos; se estiver em uso, sugere variante
+  com número). É homenagem declarada na tela, editável livremente.
 - Trocar a senha encerra as outras sessões. Bloquear um colaborador também.
 - Imagens: até 5 MB por arquivo (PNG/JPEG/GIF/WebP), 200 MB por
   colaborador e trava total de 9 GB para não passar dos 10 GB gratuitos
@@ -67,6 +78,13 @@ bun run deploy
 `bun run deploy` monta o site em `cloudflare/dist` (reaproveitando a
 interface de `../client/src/App.tsx`, trocando só o cliente de API) e sobe
 o Worker com os bindings de D1, R2 e Static Assets.
+
+Detalhe do build: o bundle JS (~300 KB) é dividido em pedaços de 24 KB
+(`dist/assets/piece-<hash>-NN.js`) e o Worker os remonta ao servir
+`/assets/app-<hash>.js`. Isso permite publicar também pelo upload direto
+de assets da API da Cloudflare (sem Wrangler), que neste ambiente recusa
+arquivos grandes com HTTP 500; para o navegador é um script só, com cache
+imutável pelo hash no nome.
 
 Para desenvolver localmente: copie `.dev.vars.example` para `.dev.vars`,
 rode `bun run db:migrate:local` e `bun run dev`.

@@ -96,6 +96,35 @@ for (const output of result.outputs) {
   if (changed) await Bun.write(output.path, text);
 }
 
+// O bundle JS (~300 KB) é dividido em pedaços de 24 KB
+// (assets/piece-<hash>-NN.js) e o Worker os remonta ao servir
+// /assets/app-<hash>.js (ver src/index.ts). Motivo: o upload direto de
+// assets via API, usado para publicar sem Wrangler, recusa arquivos
+// grandes (HTTP 500 acima de ~40 KB neste ambiente); pedaços pequenos
+// sobem sem problema e o navegador recebe um script só, como sempre.
+{
+  const { readFile, readdir, unlink } = await import("node:fs/promises");
+  const assetsDir = join(outdir, "assets");
+  const bundleName = (await readdir(assetsDir)).find((n) => /^index-.+\.js$/.test(n));
+  if (!bundleName) throw new Error("bundle JS não encontrado em dist/assets");
+  const hash = bundleName.replace(/^index-/, "").replace(/\.js$/, "");
+  const bundle = await readFile(join(assetsDir, bundleName));
+  const PIECE = 24 * 1024;
+  let pieces = 0;
+  for (let off = 0; off < bundle.length; off += PIECE, pieces++) {
+    const name = `piece-${hash}-${String(pieces).padStart(2, "0")}.js`;
+    await writeFile(join(assetsDir, name), bundle.subarray(off, off + PIECE));
+  }
+  const indexPath = join(outdir, "index.html");
+  const html = await readFile(indexPath, "utf8");
+  if (!html.includes(`/assets/${bundleName}`)) {
+    throw new Error("index.html não referencia o bundle JS esperado");
+  }
+  await writeFile(indexPath, html.replaceAll(`/assets/${bundleName}`, `/assets/app-${hash}.js`));
+  await unlink(join(assetsDir, bundleName));
+  console.log(`bundle JS dividido em ${pieces} pedaços (app-${hash}.js)`);
+}
+
 // Cabeçalhos de segurança para os arquivos estáticos (Static Assets).
 await writeFile(join(outdir, "_headers"), `/*
   X-Content-Type-Options: nosniff
