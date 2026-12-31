@@ -1,4 +1,4 @@
--- LivrePédia no Cloudflare D1 (plano gratuito).
+-- Brasilpédia no Cloudflare D1 (plano gratuito).
 -- Mesma estrutura do espaço Muse, mais contas com login seguro e mídia (R2).
 -- E-mails ficam só nesta tabela, para login; nunca são exibidos na wiki.
 -- Senhas: apenas hash PBKDF2-SHA256 com salt por usuário.

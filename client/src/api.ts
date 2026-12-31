@@ -34,7 +34,7 @@ export interface AuthApi {
 }
 
 const cloudflareOnly = async (): Promise<never> => {
-  throw new Error("Disponível apenas na versão Cloudflare da LivrePédia.");
+  throw new Error("Disponível apenas na versão Cloudflare da Brasilpédia.");
 };
 
 export const authApi: AuthApi = {

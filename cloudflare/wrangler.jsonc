@@ -1,5 +1,5 @@
 {
-  // LivrePédia no Cloudflare — tudo no plano gratuito:
+  // Brasilpédia no Cloudflare — tudo no plano gratuito:
   // Workers + Static Assets (site e API), D1 (banco), R2 (imagens).
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "livrepedia",

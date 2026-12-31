@@ -1,4 +1,4 @@
-// LivrePédia — Worker da Cloudflare (plano gratuito).
+// Brasilpédia — Worker da Cloudflare (plano gratuito).
 //
 // Hospedagem: Workers + Static Assets (interface em cloudflare/dist).
 // Banco: D1 `livrepedia`. Imagens: R2 `livrepedia-media`.

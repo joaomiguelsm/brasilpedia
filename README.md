@@ -1,4 +1,6 @@
-# LivrePédia
+# Brasilpédia
+
+**A enciclopédia livre do Brasil.**
 
 Uma wiki geral colaborativa, inspirada na Wikipédia, para artigos sobre qualquer assunto — com liberdade criativa, privacidade por pseudônimo, cargos de administração e todo o conteúdo contribuído sob [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/deed.pt).
 
@@ -49,4 +51,4 @@ deploy: [`cloudflare/README.md`](cloudflare/README.md).
 
 ## Licença do conteúdo
 
-O conteúdo contribuído para a LivrePédia é licenciado sob [Creative Commons Atribuição-CompartilhaIgual 4.0 Internacional (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/deed.pt): você pode compartilhar e adaptar, inclusive comercialmente, desde que dê crédito aos contribuidores, indique alterações e licencie as contribuições sob a mesma licença.
+O conteúdo contribuído para a Brasilpédia é licenciado sob [Creative Commons Atribuição-CompartilhaIgual 4.0 Internacional (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/deed.pt): você pode compartilhar e adaptar, inclusive comercialmente, desde que dê crédito aos contribuidores, indique alterações e licencie as contribuições sob a mesma licença.

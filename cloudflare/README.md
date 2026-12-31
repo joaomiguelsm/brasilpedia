@@ -1,6 +1,6 @@
-# LivrePédia no Cloudflare (plano gratuito)
+# Brasilpédia no Cloudflare (plano gratuito)
 
-A LivrePédia pública roda inteira no plano gratuito da Cloudflare:
+A Brasilpédia pública roda inteira no plano gratuito da Cloudflare:
 
 | Peça | Serviço | Limite gratuito | Para quê |
 |---|---|---|---|

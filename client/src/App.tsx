@@ -1,4 +1,4 @@
-// LivrePédia — enciclopédia colaborativa estilo Wikipédia, em português.
+// Brasilpédia — enciclopédia colaborativa estilo Wikipédia, em português.
 // Liberdade criativa, pseudônimos (privacidade), cargos de administração e
 // todo o conteúdo sob CC BY-SA 4.0.
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -277,13 +277,13 @@ export function App() {
       <header className="sticky top-0 z-20 border-b border-[var(--border-soft)] bg-[var(--surface)] pt-safe">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
           <button type="button" onClick={() => nav({ kind: "home" })}
-            className="font-serif text-xl leading-none" aria-label="Página inicial da LivrePédia">
-            Livre<span className="text-[var(--accent)]">Pédia</span>
+            className="font-serif text-xl leading-none" aria-label="Página inicial da Brasilpédia">
+            Brasil<span className="text-[var(--accent)]">pédia</span>
           </button>
           <form onSubmit={submitSearch} className="order-3 flex w-full min-w-0 flex-1 sm:order-2 sm:w-auto" role="search">
-            <label htmlFor="busca-topo" className="sr-only">Buscar na LivrePédia</label>
+            <label htmlFor="busca-topo" className="sr-only">Buscar na Brasilpédia</label>
             <input id="busca-topo" value={searchText} onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Buscar na LivrePédia" className={`${inputCls} rounded-r-none`} />
+              placeholder="Buscar na Brasilpédia" className={`${inputCls} rounded-r-none`} />
             <button type="submit" className={`${btnPrimary} shrink-0 rounded-l-none`}>Buscar</button>
           </form>
           <nav className="order-2 ml-auto flex items-center gap-1 text-sm sm:order-3" aria-label="Navegação principal">
@@ -378,7 +378,7 @@ export function App() {
       <footer className="border-t border-[var(--border-soft)] bg-[var(--surface)] pb-safe">
         <div className="mx-auto max-w-5xl px-4 py-5 text-sm text-[var(--dim)]">
           <p>
-            Todo o conteúdo da LivrePédia está disponível sob a licença{" "}
+            Todo o conteúdo da Brasilpédia está disponível sob a licença{" "}
             <a href={LICENSE_URL} target="_blank" rel="noreferrer" className="wiki-link">
               Creative Commons Atribuição-CompartilhaIgual 4.0 Internacional (CC BY-SA 4.0)
             </a>
@@ -408,7 +408,8 @@ function HomeView({ home, nav, canContribute }: { home: Home; nav: Navigate; can
   return (
     <div className="pt-5">
       <section className="border border-[var(--border-soft)] bg-[var(--surface)] px-5 py-6 text-center">
-        <h1 className="font-serif text-3xl font-normal sm:text-4xl">Bem-vindo(a) à LivrePédia</h1>
+        <h1 className="font-serif text-3xl font-normal sm:text-4xl">Bem-vindo(a) à Brasilpédia</h1>
+        <p className="mt-1 font-serif text-lg italic text-[var(--dim)]">a enciclopédia livre do Brasil</p>
         <p className="mx-auto mt-2 max-w-2xl text-[var(--dim)]">
           A enciclopédia livre sobre <strong>qualquer assunto</strong>, escrita por quem quiser contribuir —
           com liberdade criativa, pseudônimo para proteger sua privacidade e conteúdo sob CC BY-SA 4.0.
@@ -677,7 +678,7 @@ function ArticleView({ slug, tab, nav, me, canContribute }: {
       <div className="pt-8">
         <h1 className="border-b border-[var(--border)] pb-2 font-serif text-3xl font-normal capitalize">{titleGuess}</h1>
         <p className="mt-4 text-[var(--dim)]">
-          Este artigo ainda não existe na LivrePédia. Que tal ser a primeira pessoa a escrevê-lo?
+          Este artigo ainda não existe na Brasilpédia. Que tal ser a primeira pessoa a escrevê-lo?
         </p>
         {canContribute ? (
           <button type="button" className={`${btnPrimary} mt-4`}
@@ -748,7 +749,7 @@ function ArticleView({ slug, tab, nav, me, canContribute }: {
           <>
             <h1 className="border-b border-[var(--border)] pb-2 font-serif text-4xl font-normal">{a.title}</h1>
             <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-[var(--dim)]">
-              <span>Da LivrePédia, a enciclopédia livre</span>
+              <span>Da Brasilpédia, a enciclopédia livre do Brasil</span>
               <ProtectionBadge protection={a.protection} />
             </p>
             <div className="mt-4 gap-6 lg:flex lg:flex-row-reverse">
@@ -1037,7 +1038,7 @@ function EditorView({ slug, prefillTitle, nav, canContribute }: {
         <p className="mt-3 text-[var(--dim)]">
           {authMode === "cloudflare"
             ? "Você pode ler tudo sem conta. Para criar ou editar artigos, entre ou crie uma conta gratuita — leva um minuto e você contribui sob pseudônimo."
-            : "Você pode ler tudo, mas para criar ou editar artigos é preciso acesso de edição. Peça a quem compartilhou a LivrePédia com você."}
+            : "Você pode ler tudo, mas para criar ou editar artigos é preciso acesso de edição. Peça a quem compartilhou a Brasilpédia com você."}
         </p>
         {authMode === "cloudflare" && (
           <div className="mt-4 flex gap-3">
@@ -1570,7 +1571,7 @@ function AdminView({ nav }: { nav: Navigate }) {
 
 function HelpView({ page, nav }: { page: HelpPage; nav: Navigate }) {
   const titles: Record<HelpPage, string> = {
-    sobre: "Sobre a LivrePédia",
+    sobre: "Sobre a Brasilpédia",
     regras: "Liberdade criativa e regras da comunidade",
     privacidade: "Política de privacidade",
     licenca: "Licença CC BY-SA 4.0",
@@ -1583,7 +1584,7 @@ function HelpView({ page, nav }: { page: HelpPage; nav: Navigate }) {
         {page === "sobre" && (
           <>
             <p>
-              A <strong>LivrePédia</strong> é uma enciclopédia colaborativa inspirada na Wikipédia, mas sem
+              A <strong>Brasilpédia</strong> é uma enciclopédia colaborativa inspirada na Wikipédia, mas sem
               tema obrigatório: aqui cabe <strong>qualquer assunto</strong> — história, ciência, esporte,
               cultura pop, o seu bairro, um hobby, uma receita de família, uma biografia.
             </p>
@@ -1633,7 +1634,7 @@ function HelpView({ page, nav }: { page: HelpPage; nav: Navigate }) {
         {page === "privacidade" && (
           <>
             <p>
-              A LivrePédia foi pensada para você contribuir <strong>sem se expor</strong>.
+              A Brasilpédia foi pensada para você contribuir <strong>sem se expor</strong>.
             </p>
             <h2>O que é guardado</h2>
             <ul>
@@ -1668,7 +1669,7 @@ function HelpView({ page, nav }: { page: HelpPage; nav: Navigate }) {
         {page === "licenca" && (
           <>
             <p>
-              Todo o conteúdo da LivrePédia — artigos e comentários — é publicado sob a licença{" "}
+              Todo o conteúdo da Brasilpédia — artigos e comentários — é publicado sob a licença{" "}
               <a href={LICENSE_URL} target="_blank" rel="noreferrer" className="wiki-link">
                 Creative Commons Atribuição-CompartilhaIgual 4.0 Internacional (CC BY-SA 4.0)
               </a>
@@ -1704,7 +1705,7 @@ function HelpView({ page, nav }: { page: HelpPage; nav: Navigate }) {
         {page === "cargos" && (
           <>
             <p>
-              Como na Wikipédia, a LivrePédia tem cargos para cuidar da casa sem fechar a porta para quem
+              Como na Wikipédia, a Brasilpédia tem cargos para cuidar da casa sem fechar a porta para quem
               escreve. Todo colaborador começa como <strong>editor</strong>.
             </p>
             <h2>Os cargos</h2>
@@ -1818,7 +1819,7 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
   return (
     <div className="mx-auto max-w-md pt-8">
       <h1 className="border-b border-[var(--border)] pb-2 text-center font-serif text-3xl font-normal">
-        {isRegister ? "Criar conta" : "Entrar na LivrePédia"}
+        {isRegister ? "Criar conta" : "Entrar na Brasilpédia"}
       </h1>
       <p className="mt-3 text-center text-sm text-[var(--dim)]">
         {isRegister

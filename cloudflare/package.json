@@ -2,7 +2,7 @@
   "name": "livrepedia-cloudflare",
   "private": true,
   "type": "module",
-  "description": "LivrePédia hospedada no Cloudflare (Workers + D1 + R2), plano gratuito.",
+  "description": "Brasilpédia hospedada no Cloudflare (Workers + D1 + R2), plano gratuito.",
   "scripts": {
     "build": "bun ./build.mjs",
     "dev": "bun run build && wrangler dev",

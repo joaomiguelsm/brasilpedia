@@ -1,4 +1,4 @@
-// LivrePédia schema: contributors (pseudonymous), articles, revisions,
+// Brasilpédia schema: contributors (pseudonymous), articles, revisions,
 // talk comments and watchlists. Identity keys come from the verified
 // viewer; real names are never stored here.
 import { integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";

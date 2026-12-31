@@ -1,4 +1,4 @@
-// LivrePédia — collaborative general wiki.
+// Brasilpédia — collaborative general wiki.
 // Identity comes only from the verified ctx.viewer; real names are never
 // stored or shown. Contributors act under a chosen pseudonym. All content
 // is contributed under CC BY-SA 4.0 (acceptance required on every edit).
