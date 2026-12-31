@@ -67,7 +67,7 @@ function fmtDateTime(iso: string): string {
 
 function renderInline(text: string, nav: Navigate, existing: Set<string>, depth = 0): ReactNode[] {
   if (depth > 3) return [text];
-  const pattern = /(!\[([^\]]*)\]\((\/media\/[^\s)]+|https?:\/\/[^\s)]+)\))|(\[\[([^\]|]+)(?:\|([^\]]*))?\]\])|(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(`([^`]+)`)/g;
+  const pattern = /(!\[([^\]]*)\]\((\/media\/[^\s)]+)\))|(\[\[([^\]|]+)(?:\|([^\]]*))?\]\])|(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(`([^`]+)`)/g;
   const out: ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
