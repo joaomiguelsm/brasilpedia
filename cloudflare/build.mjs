@@ -28,6 +28,16 @@ const aliasPlugin = {
       }
       return undefined;
     });
+    // O import macro do SDK é resolvido pelo Bun antes dos aliases e quebra
+    // fora do espaço Muse; troca pelo shim direto no fonte do App.
+    build.onLoad({ filter: /client\/src\/App\.tsx$/ }, async (args) => {
+      const { readFile } = await import("node:fs/promises");
+      const contents = (await readFile(args.path, "utf8")).replace(
+        'import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };',
+        `import { actionFields } from ${JSON.stringify(join(here, "client/fields-shim.ts"))};`,
+      );
+      return { contents, loader: "tsx" };
+    });
   },
 };
 

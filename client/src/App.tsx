@@ -1749,37 +1749,82 @@ declare global {
       render: (el: HTMLElement, opts: {
         sitekey: string; callback: (token: string) => void;
         "expired-callback"?: () => void; "error-callback"?: () => void;
+        "timeout-callback"?: () => void;
       }) => string;
       reset: (id?: string) => void;
+      remove?: (id?: string) => void;
     };
   }
 }
 
 function TurnstileBox({ siteKey, onToken }: { siteKey: string; onToken: (t: string) => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!siteKey || !ref.current) return;
+    ref.current.innerHTML = "";
     let widgetId = "";
+    let cancelled = false;
     const render = () => {
-      if (ref.current && window.turnstile && !widgetId) {
+      if (cancelled || !ref.current || !window.turnstile || widgetId) return;
+      try {
         widgetId = window.turnstile.render(ref.current, {
           sitekey: siteKey,
-          callback: onToken,
+          callback: (token) => { setFailed(false); onToken(token); },
+          // O token vale uma vez e expira em ~5 min: ao expirar, limpa para
+          // o formulário pedir uma verificação nova em vez de reusar o velho.
           "expired-callback": () => onToken(""),
-          "error-callback": () => onToken(""),
+          "timeout-callback": () => onToken(""),
+          "error-callback": () => { onToken(""); setFailed(true); },
         });
+      } catch {
+        onToken("");
+        setFailed(true);
       }
     };
-    if (window.turnstile) { render(); return; }
-    const script = document.createElement("script");
-    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-    script.async = true;
-    script.onload = render;
-    document.head.appendChild(script);
+    if (window.turnstile) {
+      render();
+    } else {
+      // Reaproveita a tag se outra tela já a inseriu (evita carregar 2x).
+      let script = document.querySelector<HTMLScriptElement>(
+        'script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]',
+      );
+      if (!script) {
+        script = document.createElement("script");
+        script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+        script.async = true;
+        document.head.appendChild(script);
+      }
+      script.addEventListener("load", render);
+      script.addEventListener("error", () => { if (!cancelled) setFailed(true); });
+      // Se o script já tinha carregado entre a checagem e o listener:
+      if (window.turnstile) render();
+    }
+    return () => {
+      cancelled = true;
+      if (widgetId) window.turnstile?.remove?.(widgetId);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [siteKey]);
+  }, [siteKey, attempt]);
   if (!siteKey) return null;
-  return <div ref={ref} className="min-h-[65px]" aria-label="Verificação anti-robô" />;
+  return (
+    <div>
+      <div ref={ref} className="min-h-[65px]" aria-label="Verificação anti-robô" />
+      {failed && (
+        <p className="mt-1 text-sm text-[var(--danger)]" role="alert">
+          A verificação anti-robô encontrou um erro.{" "}
+          <button
+            type="button"
+            className="wiki-link"
+            onClick={() => { setFailed(false); onToken(""); setAttempt((a) => a + 1); }}
+          >
+            Tentar a verificação de novo
+          </button>
+        </p>
+      )}
+    </div>
+  );
 }
 
 function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) {
@@ -1791,6 +1836,10 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
   const [bootstrapToken, setBootstrapToken] = useState("");
   const [showBootstrap, setShowBootstrap] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState("");
+  // O token do Turnstile é de uso único: depois de um envio que falhou,
+  // remontar a caixa gera uma verificação nova (senão o servidor recusa
+  // o token já usado e a pessoa fica presa no erro anti-robô).
+  const [turnstileRound, setTurnstileRound] = useState(0);
   const [error, setError] = useState("");
   const isRegister = mode === "register";
 
@@ -1803,7 +1852,11 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
         })
       : await authApi.login({ email: email.trim(), password, turnstileToken: turnstileToken || undefined }),
     onSuccess: () => { queryClient.invalidateQueries(); nav({ kind: "home" }); },
-    onError: (e) => setError(errText(e)),
+    onError: (e) => {
+      setError(errText(e));
+      setTurnstileToken("");
+      setTurnstileRound((r) => r + 1);
+    },
   });
 
   const submit = (e: FormEvent) => {
@@ -1867,7 +1920,7 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
             </p>
           </div>
         )}
-        <TurnstileBox siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+        <TurnstileBox key={turnstileRound} siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
         <button type="submit" className={`${btnPrimary} w-full py-2.5`} disabled={mut.isPending}>
           {mut.isPending ? "Aguarde…" : isRegister ? "Criar minha conta" : "Entrar"}
         </button>

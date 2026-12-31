@@ -175,8 +175,17 @@ async function verifyTurnstile(env: Env, req: Request, token: unknown): Promise<
   const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
     method: "POST", body: form,
   });
-  const data = await res.json<{ success: boolean }>().catch(() => ({ success: false }));
-  if (!data.success) throw new ApiError("A verificação anti-robô falhou. Tente de novo.");
+  const data = await res.json<{ success: boolean; "error-codes"?: string[] }>()
+    .catch(() => ({ success: false, "error-codes": ["siteverify-unreachable"] }));
+  if (!data.success) {
+    const codes = data["error-codes"] ?? [];
+    // Só os códigos (nunca o token/segredo) vão para o log, para diagnóstico.
+    console.error("Turnstile recusou a verificação:", codes.join(",") || "sem código");
+    if (codes.includes("timeout-or-duplicate")) {
+      throw new ApiError("A verificação anti-robô expirou ou já foi usada. Refaça a verificação abaixo e tente de novo.");
+    }
+    throw new ApiError("A verificação anti-robô falhou. Refaça a verificação abaixo e tente de novo.");
+  }
 }
 function checkOrigin(req: Request): void {
   // CSRF: navegadores enviam Origin em POST; se vier de outro site, recusa.
@@ -214,7 +223,9 @@ async function handleAuth(env: Env, req: Request, path: string): Promise<Respons
     validateEmailPassword(email, password);
     if (displayName.length < 2) throw new ApiError("Escolha um pseudônimo com pelo menos 2 caracteres.");
     await rateLimit(env, `register:${ip}`, 10, 3600 * 1000);
-    await verifyTurnstile(env, req, body.turnstileToken);
+    // Validações baratas ANTES do Turnstile: o token é de uso único, então
+    // consumi-lo e só depois recusar por e-mail/código faria a nova
+    // tentativa falhar na verificação anti-robô (timeout-or-duplicate).
     const existing = await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first();
     if (existing) throw new ApiError("Já existe uma conta com esse e-mail. Tente entrar.");
     // Código de fundação: promove a primeira conta a burocrata (dono da wiki).
@@ -229,6 +240,7 @@ async function handleAuth(env: Env, req: Request, path: string): Promise<Respons
       }
       role = "burocrata";
     }
+    await verifyTurnstile(env, req, body.turnstileToken);
     const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
     const hash = await hashPassword(password, salt, PBKDF2_ITERATIONS);
     const now = Date.now();
