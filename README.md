@@ -32,6 +32,21 @@ space.json              metadados do espaço
 
 O banco de dados (`app.db`), builds e arquivos internos da plataforma não fazem parte deste repositório — só o código-fonte.
 
+## Versão pública no Cloudflare
+
+A mesma wiki roda como site público, tudo no plano gratuito da Cloudflare:
+**Workers + Static Assets** (site e API), **D1** `livrepedia` (banco),
+**R2** `livrepedia-media` (imagens dos artigos) e **Turnstile** (anti-robô
+no login/cadastro), em <https://livrepedia.joaoms-mattos.workers.dev>.
+
+Ler é livre sem conta. Para contribuir, a pessoa cria uma conta gratuita
+(e-mail + senha com hash PBKDF2 e salt, sessão com cookie seguro) e assina
+com pseudônimo — o e-mail nunca é exibido. A primeira conta de burocrata é
+criada com um código de fundação guardado como segredo do Worker.
+
+Detalhes de arquitetura, limites do plano gratuito e passo a passo de
+deploy: [`cloudflare/README.md`](cloudflare/README.md).
+
 ## Licença do conteúdo
 
 O conteúdo contribuído para a LivrePédia é licenciado sob [Creative Commons Atribuição-CompartilhaIgual 4.0 Internacional (CC BY-SA 4.0)](https://creativecommons.org/licenses/by-sa/4.0/deed.pt): você pode compartilhar e adaptar, inclusive comercialmente, desde que dê crédito aos contribuidores, indique alterações e licencie as contribuições sob a mesma licença.

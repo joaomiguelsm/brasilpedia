@@ -1,0 +1,5 @@
+# Copie para .dev.vars (nunca commite o arquivo real).
+# Segredo do Turnstile (opcional; sem ele a verificação anti-robô fica desligada):
+TURNSTILE_SECRET=
+# Código de fundação: quem se cadastrar com ele vira o primeiro burocrata.
+BOOTSTRAP_TOKEN=troque-por-um-codigo-longo-e-aleatorio

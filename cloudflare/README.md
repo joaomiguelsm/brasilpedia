@@ -1,0 +1,91 @@
+# LivrePédia no Cloudflare (plano gratuito)
+
+A LivrePédia pública roda inteira no plano gratuito da Cloudflare:
+
+| Peça | Serviço | Limite gratuito | Para quê |
+|---|---|---|---|
+| Site + API | Workers + Static Assets | 100 mil requisições/dia; arquivos estáticos ilimitados | Interface e ações da wiki |
+| Banco | D1 `livrepedia` | 5 GB; 5 milhões de leituras/dia; 100 mil escritas/dia | Artigos, revisões, contas, sessões, cargos |
+| Imagens | R2 `livrepedia-media` | 10 GB/mês, sem taxa de saída | Uploads de imagens dos artigos |
+| Anti-robô | Turnstile | gratuito | Login e cadastro |
+
+Endereço atual: <https://livrepedia.joaoms-mattos.workers.dev>
+
+## Login seguro
+
+- Conta com e-mail + senha. A senha nunca é guardada: só o hash
+  PBKDF2-HMAC-SHA256 com salt único por usuário (100 mil iterações, o máximo
+  que o WebCrypto do Workers aceita).
+- Sessão com token aleatório de 32 bytes; no banco fica só o SHA-256 do
+  token. Cookie `HttpOnly`, `Secure`, `SameSite=Lax`, 30 dias.
+- Limite de tentativas de login/cadastro por IP e por e-mail, mensagem de
+  erro genérica (não revela se o e-mail existe) e tempo de resposta igual
+  para conta inexistente.
+- Turnstile no login e no cadastro; proteção CSRF conferindo `Origin` e
+  `Sec-Fetch-Site`; cabeçalhos de segurança (CSP, `X-Frame-Options: DENY`,
+  `nosniff`) na página e nas respostas da API/mídia.
+- O e-mail serve só para entrar: nunca é exibido. Contribuições são
+  assinadas com pseudônimo, como no espaço Muse.
+- Trocar a senha encerra as outras sessões. Bloquear um colaborador também.
+- Imagens: até 5 MB por arquivo (PNG/JPEG/GIF/WebP), 200 MB por
+  colaborador e trava total de 9 GB para não passar dos 10 GB gratuitos
+  do R2 sem perceber (acima disso o R2 cobra por GB).
+
+### Primeira conta (burocrata)
+
+Quem hospeda a wiki se cadastra com o **código de fundação**
+(segredo `BOOTSTRAP_TOKEN` do Worker): na tela "Criar conta", clique em
+"Tenho um código de fundação" e cole o código. Essa conta vira burocrata;
+o código deixa de funcionar depois que já existe um burocrata. Guarde o
+código como uma senha e não o compartilhe.
+
+## Como publicar (deploy)
+
+Pré-requisitos: conta Cloudflare gratuita, [Bun](https://bun.sh) e login do
+Wrangler (`bunx wrangler login`).
+
+```bash
+cd cloudflare
+bun install
+
+# 1) Banco e bucket (uma vez só; já existem na conta atual)
+bunx wrangler d1 create livrepedia          # anote o database_id no wrangler.jsonc
+bunx wrangler r2 bucket create livrepedia-media
+bun run db:migrate:remote
+
+# 2) Segredos (nunca vão para o repositório)
+bunx wrangler secret put BOOTSTRAP_TOKEN    # código de fundação, longo e aleatório
+bunx wrangler secret put TURNSTILE_SECRET   # segredo do widget Turnstile
+
+# 3) Chave pública do Turnstile em vars.TURNSTILE_SITE_KEY (wrangler.jsonc),
+#    com o domínio do site liberado no widget.
+
+# 4) Publicar
+bun run deploy
+```
+
+`bun run deploy` monta o site em `cloudflare/dist` (reaproveitando a
+interface de `../client/src/App.tsx`, trocando só o cliente de API) e sobe
+o Worker com os bindings de D1, R2 e Static Assets.
+
+Para desenvolver localmente: copie `.dev.vars.example` para `.dev.vars`,
+rode `bun run db:migrate:local` e `bun run dev`.
+
+## Estrutura
+
+```
+src/index.ts          Worker: ações da wiki, login, mídia, cabeçalhos
+client/main.tsx       entrada do site público (mesma interface do espaço)
+client/api.ts         cliente que fala com o Worker (/actions, /api/auth/*)
+client/*-shim.*       substitutos do SDK do Muse para o site público
+build.mjs             monta cloudflare/dist com Bun + Tailwind
+migrations/           esquema do D1
+wrangler.jsonc        Worker, Static Assets, D1, R2 e variáveis públicas
+```
+
+## Domínio próprio (opcional)
+
+Com um domínio na Cloudflare (plano gratuito), basta adicionar uma rota
+customizada ao Worker `livrepedia` (Workers → livrepedia → Settings →
+Domains & Routes) e liberar o domínio no widget do Turnstile. Nenhuma
+mudança de código é necessária.

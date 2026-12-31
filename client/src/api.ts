@@ -18,3 +18,30 @@ export const api = createActionClient<typeof Actions>();
 //
 // They are also available directly from "@hatch/space-sdk/client".
 export type { ApiRequest, ApiResponse } from "@hatch/space-sdk/client";
+
+// Login próprio e upload de imagens existem só na versão Cloudflare
+// (cloudflare/client/api.ts implementa esta mesma interface contra o Worker).
+// Neste espaço a identidade vem da plataforma, então estas chamadas nunca
+// são oferecidas na interface (ver `authMode` em getHome).
+export interface AuthApi {
+  register(args: {
+    email: string; password: string; displayName: string;
+    bootstrapToken?: string; turnstileToken?: string;
+  }): Promise<{ ok: true }>;
+  login(args: { email: string; password: string; turnstileToken?: string }): Promise<{ ok: true }>;
+  logout(): Promise<{ ok: true }>;
+  changePassword(args: { currentPassword: string; newPassword: string }): Promise<{ ok: true }>;
+}
+
+const cloudflareOnly = async (): Promise<never> => {
+  throw new Error("Disponível apenas na versão Cloudflare da LivrePédia.");
+};
+
+export const authApi: AuthApi = {
+  register: cloudflareOnly,
+  login: cloudflareOnly,
+  logout: cloudflareOnly,
+  changePassword: cloudflareOnly,
+};
+
+export const uploadMedia: (file: File) => Promise<{ url: string }> = cloudflareOnly;

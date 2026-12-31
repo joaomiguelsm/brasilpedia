@@ -1,12 +1,12 @@
 // LivrePédia — enciclopédia colaborativa estilo Wikipédia, em português.
 // Liberdade criativa, pseudônimos (privacidade), cargos de administração e
 // todo o conteúdo sob CC BY-SA 4.0.
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim, useSpaceViewer } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { api, type ApiResponse } from "./api";
+import { api, authApi, uploadMedia, type ApiResponse } from "./api";
 
 const FIELDS = actionFields<typeof Actions>();
 const LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/deed.pt";
@@ -35,9 +35,16 @@ type View =
   | { kind: "user"; userId: string }
   | { kind: "admin" }
   | { kind: "help"; page: HelpPage }
+  | { kind: "auth"; mode: "login" | "register" }
   | { kind: "revision"; revisionId: number };
 
 type HelpPage = "sobre" | "regras" | "privacidade" | "licenca" | "cargos";
+
+// "cloudflare": site público com login próprio e upload de imagens (R2).
+// "muse": identidade vem da plataforma; sem telas de login.
+const AuthModeContext = createContext<{ authMode: "muse" | "cloudflare"; turnstileSiteKey: string }>(
+  { authMode: "muse", turnstileSiteKey: "" },
+);
 type Navigate = (v: View) => void;
 
 function slugify(title: string): string {
@@ -60,7 +67,7 @@ function fmtDateTime(iso: string): string {
 
 function renderInline(text: string, nav: Navigate, existing: Set<string>, depth = 0): ReactNode[] {
   if (depth > 3) return [text];
-  const pattern = /(\[\[([^\]|]+)(?:\|([^\]]*))?\]\])|(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(`([^`]+)`)/g;
+  const pattern = /(!\[([^\]]*)\]\((\/media\/[^\s)]+|https?:\/\/[^\s)]+)\))|(\[\[([^\]|]+)(?:\|([^\]]*))?\]\])|(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(`([^`]+)`)/g;
   const out: ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
@@ -68,8 +75,13 @@ function renderInline(text: string, nav: Navigate, existing: Set<string>, depth 
   while ((m = pattern.exec(text)) !== null) {
     if (m.index > last) out.push(text.slice(last, m.index));
     if (m[1]) {
-      const title = (m[2] ?? "").trim();
-      const label = (m[3] ?? title).trim();
+      out.push(
+        <img key={key++} src={m[3]} alt={m[2] ?? ""} loading="lazy"
+          className="my-2 block max-h-[32rem] w-auto max-w-full border border-[var(--border-soft)]" />,
+      );
+    } else if (m[4]) {
+      const title = (m[5] ?? "").trim();
+      const label = (m[6] ?? title).trim();
       const slug = slugify(title);
       const exists = existing.has(slug);
       out.push(
@@ -81,18 +93,18 @@ function renderInline(text: string, nav: Navigate, existing: Set<string>, depth 
           {label}
         </a>,
       );
-    } else if (m[4]) {
+    } else if (m[7]) {
       out.push(
-        <a key={key++} href={m[6]} target="_blank" rel="noreferrer" className="wiki-link">
-          {m[5]} ↗
+        <a key={key++} href={m[9]} target="_blank" rel="noreferrer" className="wiki-link">
+          {m[8]} ↗
         </a>,
       );
-    } else if (m[7]) {
-      out.push(<strong key={key++}>{renderInline(m[8] ?? "", nav, existing, depth + 1)}</strong>);
-    } else if (m[9]) {
-      out.push(<em key={key++}>{renderInline(m[10] ?? "", nav, existing, depth + 1)}</em>);
-    } else if (m[11]) {
-      out.push(<code key={key++}>{m[12]}</code>);
+    } else if (m[10]) {
+      out.push(<strong key={key++}>{renderInline(m[11] ?? "", nav, existing, depth + 1)}</strong>);
+    } else if (m[12]) {
+      out.push(<em key={key++}>{renderInline(m[13] ?? "", nav, existing, depth + 1)}</em>);
+    } else if (m[14]) {
+      out.push(<code key={key++}>{m[15]}</code>);
     }
     last = m.index + m[0].length;
   }
@@ -230,6 +242,14 @@ export function App() {
   const home = useQuery({ queryKey: ["home"], queryFn: () => api.getHome({}) });
   const me: Me = home.data?.me ?? null;
   const canContribute = home.data?.canContribute ?? false;
+  const authMode = home.data?.authMode ?? "muse";
+  const turnstileSiteKey = home.data?.turnstileSiteKey ?? "";
+  const queryClient = useQueryClient();
+  const logoutMut = useMutation({
+    mutationFn: () => authApi.logout(),
+    onSuccess: () => { queryClient.invalidateQueries(); nav({ kind: "home" }); },
+    onError: (e) => setNotice(errText(e)),
+  });
 
   const nav: Navigate = (v) => { setView(v); setNotice(""); };
   useEffect(() => { window.scrollTo({ top: 0 }); }, [view]);
@@ -251,6 +271,7 @@ export function App() {
   const presentCount = viewer?.present.length ?? 0;
 
   return (
+    <AuthModeContext.Provider value={{ authMode, turnstileSiteKey }}>
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <header className="sticky top-0 z-20 border-b border-[var(--border-soft)] bg-[var(--surface)] pt-safe">
@@ -272,6 +293,18 @@ export function App() {
             {canContribute && (
               <button type="button" className={`${btnPrimary} ml-1`}
                 onClick={() => nav({ kind: "edit", slug: null })}>Criar artigo</button>
+            )}
+            {authMode === "cloudflare" && !me && (
+              <>
+                <button type="button" className="px-2 py-1.5 wiki-link"
+                  onClick={() => nav({ kind: "auth", mode: "login" })}>Entrar</button>
+                <button type="button" className={`${btnPrimary} ml-1`}
+                  onClick={() => nav({ kind: "auth", mode: "register" })}>Criar conta</button>
+              </>
+            )}
+            {authMode === "cloudflare" && me && (
+              <button type="button" className="px-2 py-1.5 wiki-link" disabled={logoutMut.isPending}
+                onClick={() => logoutMut.mutate()}>Sair</button>
             )}
             {me && (
               <button type="button" onClick={() => nav({ kind: "profile" })}
@@ -339,6 +372,7 @@ export function App() {
         {view.kind === "admin" && <AdminView nav={nav} />}
         {view.kind === "help" && <HelpView page={view.page} nav={nav} />}
         {view.kind === "revision" && <RevisionView revisionId={view.revisionId} nav={nav} me={me} />}
+        {view.kind === "auth" && <AuthView key={view.mode} mode={view.mode} nav={nav} />}
       </main>
 
       <footer className="border-t border-[var(--border-soft)] bg-[var(--surface)] pb-safe">
@@ -360,12 +394,14 @@ export function App() {
         </div>
       </footer>
     </div>
+    </AuthModeContext.Provider>
   );
 }
 
 // ---------- Página inicial ----------
 
 function HomeView({ home, nav, canContribute }: { home: Home; nav: Navigate; canContribute: boolean }) {
+  const { authMode } = useContext(AuthModeContext);
   const [q, setQ] = useState("");
   const suggestions = ["A história da sua cidade", "Um rio brasileiro", "Seu time do coração",
     "Uma receita de família", "Um jogo que marcou época", "Um bairro de São Paulo"];
@@ -407,8 +443,10 @@ function HomeView({ home, nav, canContribute }: { home: Home; nav: Navigate; can
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             {suggestions.map((s) => (
-              <button key={s} type="button" disabled={!canContribute}
-                onClick={() => nav({ kind: "edit", slug: null, prefillTitle: s })}
+              <button key={s} type="button" disabled={!canContribute && authMode !== "cloudflare"}
+                onClick={() => nav(canContribute
+                  ? { kind: "edit", slug: null, prefillTitle: s }
+                  : { kind: "auth", mode: "register" })}
                 className="rounded-full border border-[var(--border)] bg-[var(--box)] px-3 py-1.5 text-sm disabled:opacity-50">
                 {s}
               </button>
@@ -416,7 +454,17 @@ function HomeView({ home, nav, canContribute }: { home: Home; nav: Navigate; can
           </div>
           {!canContribute && (
             <p className="mt-4 text-sm text-[var(--dim)]">
-              Você está em modo de leitura. Quem compartilhou a wiki pode liberar seu acesso de edição.
+              {authMode === "cloudflare" ? (
+                <>
+                  Para escrever o primeiro artigo,{" "}
+                  <button type="button" className="wiki-link" onClick={() => nav({ kind: "auth", mode: "register" })}>
+                    crie uma conta gratuita
+                  </button>{" "}
+                  — você contribui sob pseudônimo.
+                </>
+              ) : (
+                "Você está em modo de leitura. Quem compartilhou a wiki pode liberar seu acesso de edição."
+              )}
             </p>
           )}
         </section>
@@ -981,14 +1029,26 @@ function EditorView({ slug, prefillTitle, nav, canContribute }: {
     queryFn: () => api.getArticle({ slug: slug ?? "" }),
     enabled: slug !== null,
   });
+  const { authMode } = useContext(AuthModeContext);
   if (!canContribute) {
     return (
       <div className="pt-8">
         <h1 className="font-serif text-3xl font-normal">Modo de leitura</h1>
         <p className="mt-3 text-[var(--dim)]">
-          Você pode ler tudo, mas para criar ou editar artigos é preciso acesso de edição.
-          Peça a quem compartilhou a LivrePédia com você.
+          {authMode === "cloudflare"
+            ? "Você pode ler tudo sem conta. Para criar ou editar artigos, entre ou crie uma conta gratuita — leva um minuto e você contribui sob pseudônimo."
+            : "Você pode ler tudo, mas para criar ou editar artigos é preciso acesso de edição. Peça a quem compartilhou a LivrePédia com você."}
         </p>
+        {authMode === "cloudflare" && (
+          <div className="mt-4 flex gap-3">
+            <button type="button" className={btnPrimary} onClick={() => nav({ kind: "auth", mode: "register" })}>
+              Criar conta
+            </button>
+            <button type="button" className={btnGhost} onClick={() => nav({ kind: "auth", mode: "login" })}>
+              Já tenho conta
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -1037,6 +1097,8 @@ function EditorForm({ nav, slug, initial }: {
   const [license, setLicense] = useState(false);
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const { authMode } = useContext(AuthModeContext);
   const textRef = useRef<HTMLTextAreaElement>(null);
 
   const saveMut = useMutation({
@@ -1067,6 +1129,21 @@ function EditorForm({ nav, slug, initial }: {
       el?.focus();
       el?.setSelectionRange(start + before.length, start + before.length + selected.length);
     });
+  };
+
+  const onPickImage = async (file: File | undefined) => {
+    if (!file) return;
+    setUploading(true);
+    setError("");
+    try {
+      const { url } = await uploadMedia(file);
+      const alt = file.name.replace(/\.[^.]+$/, "").replace(/[\[\]()]/g, " ").trim() || "imagem";
+      insert(`\n![${alt}](${url})\n`, "", alt);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setUploading(false);
+    }
   };
 
   const submit = (e: FormEvent) => {
@@ -1139,6 +1216,14 @@ function EditorForm({ nav, slug, initial }: {
                 <button key={label} type="button" aria-label={aria} title={aria}
                   onClick={fn} className={`${btnGhost} px-2 py-1 text-xs`}>{label}</button>
               ))}
+              {authMode === "cloudflare" && (
+                <label className={`${btnGhost} cursor-pointer px-2 py-1 text-xs`}>
+                  {uploading ? "Enviando imagem…" : "🖼 Enviar imagem"}
+                  <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="sr-only"
+                    aria-label="Enviar imagem para o artigo" disabled={uploading}
+                    onChange={(e) => { void onPickImage(e.target.files?.[0]); e.target.value = ""; }} />
+                </label>
+              )}
               <button type="button" className={`${btnGhost} px-2 py-1 text-xs`}
                 onClick={() => setPreview((p) => !p)}>
                 {preview ? "Voltar a editar" : "Pré-visualizar"}
@@ -1159,7 +1244,7 @@ function EditorForm({ nav, slug, initial }: {
           )}
           <p className="mt-1 text-xs text-[var(--dim)]">
             {content.length.toLocaleString("pt-BR")} caracteres · Formatação: ## seção · **negrito** ·
-            *itálico* · - lista · &gt; citação · [[Artigo]] link interno · [texto](https://…) link externo
+            *itálico* · - lista · &gt; citação · [[Artigo]] link interno · [texto](https://…) link externo · ![legenda](imagem) imagem enviada
           </p>
         </div>
         {slug !== null && (
@@ -1289,6 +1374,7 @@ function ProfileView({ me, nav, canContribute }: { me: Me; nav: Navigate; canCon
           </button>
         )}
       </form>
+      <ChangePasswordBox />
       <div className="mt-6 flex flex-wrap gap-3 text-sm">
         {me.id && (
           <button type="button" className="wiki-link" onClick={() => nav({ kind: "user", userId: me.id })}>
@@ -1651,5 +1737,196 @@ function HelpView({ page, nav }: { page: HelpPage; nav: Navigate }) {
           ))}
       </nav>
     </div>
+  );
+}
+
+// ---------- Login (versão Cloudflare) ----------
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (el: HTMLElement, opts: {
+        sitekey: string; callback: (token: string) => void;
+        "expired-callback"?: () => void; "error-callback"?: () => void;
+      }) => string;
+      reset: (id?: string) => void;
+    };
+  }
+}
+
+function TurnstileBox({ siteKey, onToken }: { siteKey: string; onToken: (t: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!siteKey || !ref.current) return;
+    let widgetId = "";
+    const render = () => {
+      if (ref.current && window.turnstile && !widgetId) {
+        widgetId = window.turnstile.render(ref.current, {
+          sitekey: siteKey,
+          callback: onToken,
+          "expired-callback": () => onToken(""),
+          "error-callback": () => onToken(""),
+        });
+      }
+    };
+    if (window.turnstile) { render(); return; }
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.onload = render;
+    document.head.appendChild(script);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteKey]);
+  if (!siteKey) return null;
+  return <div ref={ref} className="min-h-[65px]" aria-label="Verificação anti-robô" />;
+}
+
+function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) {
+  const queryClient = useQueryClient();
+  const { turnstileSiteKey } = useContext(AuthModeContext);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [bootstrapToken, setBootstrapToken] = useState("");
+  const [showBootstrap, setShowBootstrap] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [error, setError] = useState("");
+  const isRegister = mode === "register";
+
+  const mut = useMutation({
+    mutationFn: async () => isRegister
+      ? await authApi.register({
+          email: email.trim(), password, displayName: displayName.trim(),
+          bootstrapToken: bootstrapToken.trim() || undefined,
+          turnstileToken: turnstileToken || undefined,
+        })
+      : await authApi.login({ email: email.trim(), password, turnstileToken: turnstileToken || undefined }),
+    onSuccess: () => { queryClient.invalidateQueries(); nav({ kind: "home" }); },
+    onError: (e) => setError(errText(e)),
+  });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError("Informe um e-mail válido."); return; }
+    if (password.length < 10) { setError("A senha precisa de pelo menos 10 caracteres."); return; }
+    if (isRegister && displayName.trim().length < 2) { setError("Escolha um pseudônimo com pelo menos 2 caracteres."); return; }
+    if (turnstileSiteKey && !turnstileToken) { setError("Complete a verificação anti-robô abaixo."); return; }
+    setError("");
+    mut.mutate();
+  };
+
+  return (
+    <div className="mx-auto max-w-md pt-8">
+      <h1 className="border-b border-[var(--border)] pb-2 text-center font-serif text-3xl font-normal">
+        {isRegister ? "Criar conta" : "Entrar na LivrePédia"}
+      </h1>
+      <p className="mt-3 text-center text-sm text-[var(--dim)]">
+        {isRegister
+          ? "Conta gratuita. Seu e-mail serve só para entrar — nunca é exibido. Você contribui sob pseudônimo."
+          : "Bem-vindo(a) de volta. Ler é livre sem conta; entrar é para contribuir."}
+      </p>
+      <ErrorNote message={error} />
+      <form onSubmit={submit} className="mt-5 space-y-4 border border-[var(--border-soft)] bg-[var(--surface)] px-5 py-5">
+        {isRegister && (
+          <div>
+            <label htmlFor="auth-pseudonimo" className="font-medium">Pseudônimo</label>
+            <input id="auth-pseudonimo" value={displayName} onChange={(e) => setDisplayName(e.target.value)}
+              autoComplete="nickname" maxLength={40} placeholder="Como você quer assinar suas edições"
+              className={`${inputCls} mt-1`} />
+          </div>
+        )}
+        <div>
+          <label htmlFor="auth-email" className="font-medium">E-mail</label>
+          <input id="auth-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email" maxLength={254} className={`${inputCls} mt-1`} />
+        </div>
+        <div>
+          <label htmlFor="auth-senha" className="font-medium">Senha</label>
+          <input id="auth-senha" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+            autoComplete={isRegister ? "new-password" : "current-password"} maxLength={200}
+            className={`${inputCls} mt-1`} />
+          {isRegister && (
+            <p className="mt-1 text-xs text-[var(--dim)]">
+              Pelo menos 10 caracteres. Guardamos só uma impressão digital da senha (hash com salt), nunca a senha em si.
+            </p>
+          )}
+        </div>
+        {isRegister && !showBootstrap && (
+          <button type="button" className="text-xs wiki-link" onClick={() => setShowBootstrap(true)}>
+            Tenho um código de fundação
+          </button>
+        )}
+        {isRegister && showBootstrap && (
+          <div>
+            <label htmlFor="auth-fundacao" className="font-medium">Código de fundação</label>
+            <input id="auth-fundacao" value={bootstrapToken} onChange={(e) => setBootstrapToken(e.target.value)}
+              autoComplete="off" maxLength={200} className={`${inputCls} mt-1`} />
+            <p className="mt-1 text-xs text-[var(--dim)]">
+              Só para a primeira conta de burocrata, criada por quem hospeda a wiki. Se você não recebeu um código, deixe vazio.
+            </p>
+          </div>
+        )}
+        <TurnstileBox siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+        <button type="submit" className={`${btnPrimary} w-full py-2.5`} disabled={mut.isPending}>
+          {mut.isPending ? "Aguarde…" : isRegister ? "Criar minha conta" : "Entrar"}
+        </button>
+      </form>
+      <p className="mt-4 text-center text-sm">
+        {isRegister ? (
+          <>Já tem conta?{" "}
+            <button type="button" className="wiki-link" onClick={() => nav({ kind: "auth", mode: "login" })}>Entrar</button>
+          </>
+        ) : (
+          <>Ainda não tem conta?{" "}
+            <button type="button" className="wiki-link" onClick={() => nav({ kind: "auth", mode: "register" })}>Criar conta gratuita</button>
+          </>
+        )}
+      </p>
+      <p className="mt-3 text-center text-xs text-[var(--dim)]">
+        Ao contribuir, você licencia seu texto sob CC BY-SA 4.0 e assina com o pseudônimo.{" "}
+        <button type="button" className="wiki-link" onClick={() => nav({ kind: "help", page: "privacidade" })}>
+          Como tratamos sua privacidade
+        </button>
+      </p>
+    </div>
+  );
+}
+
+function ChangePasswordBox() {
+  const { authMode } = useContext(AuthModeContext);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  const mut = useMutation({
+    mutationFn: () => authApi.changePassword({ currentPassword: current, newPassword: next }),
+    onSuccess: () => { setDone(true); setError(""); setCurrent(""); setNext(""); },
+    onError: (e) => { setDone(false); setError(errText(e)); },
+  });
+  if (authMode !== "cloudflare") return null;
+  return (
+    <form className="mt-8 max-w-2xl space-y-3 border border-[var(--border-soft)] bg-[var(--surface)] px-4 py-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (next.length < 10) { setError("A nova senha precisa de pelo menos 10 caracteres."); return; }
+        mut.mutate();
+      }}>
+      <h2 className="font-serif text-xl font-normal">Trocar senha</h2>
+      <ErrorNote message={error} />
+      {done && <p role="status" className="border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">Senha trocada. Outras sessões foram encerradas.</p>}
+      <div>
+        <label htmlFor="senha-atual" className="font-medium">Senha atual</label>
+        <input id="senha-atual" type="password" value={current} onChange={(e) => setCurrent(e.target.value)}
+          autoComplete="current-password" maxLength={200} className={`${inputCls} mt-1`} />
+      </div>
+      <div>
+        <label htmlFor="senha-nova" className="font-medium">Nova senha</label>
+        <input id="senha-nova" type="password" value={next} onChange={(e) => setNext(e.target.value)}
+          autoComplete="new-password" maxLength={200} className={`${inputCls} mt-1`} />
+      </div>
+      <button type="submit" className={btnPrimary} disabled={mut.isPending}>
+        {mut.isPending ? "Trocando…" : "Trocar senha"}
+      </button>
+    </form>
   );
 }

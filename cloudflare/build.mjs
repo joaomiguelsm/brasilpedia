@@ -1,0 +1,86 @@
+// Monta o site público (cloudflare/dist) reaproveitando a interface do
+// espaço Muse (client/src/App.tsx), trocando apenas:
+//   ./api                    -> cloudflare/client/api.ts (fala com o Worker)
+//   @hatch/space-sdk/client  -> shim sem iframe/presença da plataforma
+//   @hatch/space-sdk/fields  -> shim (limites validados no Worker)
+// Uso: bun run build   (dentro de cloudflare/)
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import tailwindPlugin from "bun-plugin-tailwind";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "..");
+const outdir = join(here, "dist");
+
+const aliasPlugin = {
+  name: "livrepedia-aliases",
+  setup(build) {
+    build.onResolve({ filter: /^@hatch\/space-sdk\/client$/ }, () => ({
+      path: join(here, "client/space-sdk-shim.tsx"),
+    }));
+    build.onResolve({ filter: /^@hatch\/space-sdk\/fields$/ }, () => ({
+      path: join(here, "client/fields-shim.ts"),
+    }));
+    build.onResolve({ filter: /^\.\/api$/ }, (args) => {
+      if (args.importer.endsWith(join("client", "src", "App.tsx"))) {
+        return { path: join(here, "client/api.ts") };
+      }
+      return undefined;
+    });
+  },
+};
+
+await rm(outdir, { force: true, recursive: true });
+const result = await Bun.build({
+  entrypoints: [join(here, "client/index.html")],
+  outdir,
+  minify: true,
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+  naming: {
+    asset: "assets/[name]-[hash].[ext]",
+    chunk: "assets/[name]-[hash].[ext]",
+    entry: "[name].[ext]",
+  },
+  plugins: [aliasPlugin, tailwindPlugin],
+});
+if (!result.success) {
+  for (const log of result.logs) console.error(log);
+  throw new Error("build do site público falhou");
+}
+
+// Bun emite URLs de assets importados sem o prefixo assets/; corrige.
+const { basename } = await import("node:path");
+const assetFiles = result.outputs.filter((o) => o.kind === "asset").map((o) => basename(o.path));
+for (const output of result.outputs) {
+  if (!/\.(js|css|html)$/.test(output.path)) continue;
+  let text = await output.text();
+  let changed = false;
+  for (const name of assetFiles) {
+    const bare = `./${name}`;
+    if (text.includes(bare)) {
+      text = text.split(bare).join(`./assets/${name}`);
+      changed = true;
+    }
+  }
+  // A página é servida na raiz; caminhos relativos viram absolutos para
+  // funcionar também quando o SPA responde em rotas profundas.
+  if (output.path.endsWith(".html")) {
+    text = text.replaceAll('src="./assets/', 'src="/assets/').replaceAll('href="./assets/', 'href="/assets/');
+    changed = true;
+  }
+  if (changed) await Bun.write(output.path, text);
+}
+
+// Cabeçalhos de segurança para os arquivos estáticos (Static Assets).
+await writeFile(join(outdir, "_headers"), `/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+`);
+console.log(`site público pronto em ${outdir} (${result.outputs.length} arquivos)`);

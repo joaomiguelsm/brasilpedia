@@ -208,6 +208,10 @@ export const Actions = {
     response: z.object({
       me: meSchema,
       canContribute: z.boolean(),
+      // "muse" neste espaço (identidade da plataforma); a versão Cloudflare
+      // (cloudflare/src/index.ts) responde "cloudflare" e habilita login próprio.
+      authMode: z.enum(["muse", "cloudflare"]),
+      turnstileSiteKey: z.string(),
       stats: z.object({ articles: z.number(), revisions: z.number(), contributors: z.number(), categories: z.number() }),
       featured: cardSchema.nullable(),
       recent: z.array(cardSchema),
@@ -235,7 +239,7 @@ export const Actions = {
       const catMap = new Map<string, number>();
       for (const a of articles) catMap.set(a.category, (catMap.get(a.category) ?? 0) + 1);
       return {
-        me, canContribute,
+        me, canContribute, authMode: "muse" as const, turnstileSiteKey: "",
         stats: {
           articles: articles.length,
           revisions: revisions.length,
