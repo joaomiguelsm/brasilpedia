@@ -1,0 +1,21 @@
+# Banco de dados e dados dos colaboradores — nunca versionar
+app.db
+app.db-shm
+app.db-wal
+blobs/
+
+# Dependências e builds
+node_modules/
+client/dist/
+server/dist/
+.space-build/
+.space-build-cloudflare/
+.space-build-cvm/
+
+# Arquivos internos da plataforma
+.harness/
+audits/
+.xmds-icon
+icon.webp
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*

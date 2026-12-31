@@ -1,0 +1,99 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --font-serif: Georgia, "Times New Roman", Times, serif;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #f8f9fa;
+  --surface: #ffffff;
+  --text: #202122;
+  --dim: #54595d;
+  --border: #a2a9b1;
+  --border-soft: #c8ccd1;
+  --accent: #3366cc;
+  --accent-visited: #795cb2;
+  --redlink: #ba0000;
+  --on-accent: #ffffff;
+  --box: #f8f9fa;
+  --warn-bg: #fef6e7;
+  --warn-border: #fc3;
+  --danger: #b32424;
+  --radius: 2px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--box);
+  --space-muted: var(--dim);
+  --space-border: var(--border-soft);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101418;
+    --surface: #171c22;
+    --text: #eaecf0;
+    --dim: #a7b0ba;
+    --border: #54595d;
+    --border-soft: #333a42;
+    --accent: #7aa7e8;
+    --accent-visited: #b49ae0;
+    --redlink: #ff7b72;
+    --on-accent: #0b1526;
+    --box: #1d232b;
+    --warn-bg: #2b2413;
+    --warn-border: #8a6d1a;
+    --danger: #ff8a80;
+  }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+  body { font-family: var(--font-sans); }
+}
+
+.wiki-link { color: var(--accent); text-decoration: none; }
+.wiki-link:hover { text-decoration: underline; }
+.wiki-redlink { color: var(--redlink); text-decoration: none; }
+.wiki-redlink:hover { text-decoration: underline; }
+
+.article-body { font-family: var(--font-serif); font-size: 1.0625rem; line-height: 1.65; }
+.article-body p { margin: 0 0 0.9em; }
+.article-body h2 {
+  font-size: 1.45rem; font-weight: 400; margin: 1.4em 0 0.5em;
+  padding-bottom: 0.2em; border-bottom: 1px solid var(--border-soft);
+}
+.article-body h3 { font-size: 1.2rem; font-weight: 700; margin: 1.2em 0 0.4em; }
+.article-body h4 { font-size: 1.05rem; font-weight: 700; margin: 1em 0 0.3em; }
+.article-body ul, .article-body ol { margin: 0 0 0.9em 1.4em; }
+.article-body ul { list-style: disc; }
+.article-body ol { list-style: decimal; }
+.article-body li { margin-bottom: 0.25em; }
+.article-body blockquote {
+  margin: 0 0 0.9em; padding: 0.6em 1em; background: var(--box);
+  border-left: 3px solid var(--border); font-style: italic;
+}
+.article-body code {
+  font-family: ui-monospace, monospace; font-size: 0.9em;
+  background: var(--box); padding: 0.1em 0.3em; border: 1px solid var(--border-soft);
+}

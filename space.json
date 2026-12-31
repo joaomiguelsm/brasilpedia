@@ -1,0 +1,8 @@
+{
+  "description": "A LivrePédia: uma wiki geral colaborativa, inspirada na Wikipédia, para artigos sobre qualquer assunto, com liberdade criativa, cargos de administração, privacidade e licença CC BY-SA 4.0.",
+  "entry": "client/dist/index.html",
+  "name": "LivrePédia",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "wiki-geral"
+}
