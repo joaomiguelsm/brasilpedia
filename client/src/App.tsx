@@ -2555,11 +2555,13 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
             <label htmlFor="auth-fundacao" className="font-medium">Código de fundação ou de convite</label>
             <input id="auth-fundacao" value={bootstrapToken} onChange={(e) => setBootstrapToken(e.target.value)}
               autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-              maxLength={200} className={`${inputCls} mt-1`} />
+              maxLength={200} className={`${inputCls} mono-code mt-1`} />
             <p className="mt-1 text-xs text-[var(--dim)]">
               O código de fundação cria a primeira conta de burocrata, de quem hospeda a wiki.
               Um código de convite temporário, gerado pela administração, já entra com o cargo
               que ele concede. Se você não recebeu um código, deixe vazio — a conta comum é de editor.
+              No código de fundação, maiúsculas, hífens e espaços não importam; use sempre o
+              código mais recente, pois os antigos são revogados.
             </p>
           </div>
         )}

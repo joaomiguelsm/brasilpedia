@@ -84,6 +84,22 @@ function timingSafeEqual(a: string, b: string): boolean {
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
+/**
+ * Normaliza um código de fundação para comparação: ignora maiúsculas,
+ * hífens, espaços, aspas/crases de um copiar-colar, hífens tipográficos
+ * (–, —) e caracteres invisíveis (zero-width, BOM). O código é gerado sem
+ * caracteres ambíguos (0/O, 1/l/I), então digitar à mão ou colar de outro
+ * aparelho não pode invalidá-lo por formatação. Só vale para o código de
+ * fundação; códigos de convite continuam exatos (hash no D1).
+ */
+function normalizeFoundationCode(s: string): string {
+  return s
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/[`"'“”‘’]/g, "")
+    .replace(/[\s\-_]+/g, "")
+    .toLowerCase();
+}
 async function hashPassword(password: string, saltB64: string, iterations: number): Promise<string> {
   const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
@@ -327,17 +343,38 @@ async function handleAuth(env: Env, req: Request, path: string): Promise<Respons
     // o código nunca contém espaços, e um espaço no meio o invalidaria.
     const bootstrap = typeof body.bootstrapToken === "string" ? body.bootstrapToken.replace(/\s+/g, "") : "";
     if (bootstrap) {
-      const anyBurocrata = await env.DB.prepare(
-        "SELECT id FROM users WHERE role = 'burocrata' LIMIT 1",
-      ).first();
-      if (env.BOOTSTRAP_TOKEN && !anyBurocrata && timingSafeEqual(bootstrap, env.BOOTSTRAP_TOKEN)) {
+      // Fundação: comparação normalizada (sem diferenciar maiúsculas,
+      // hífens ou espaços) contra o segredo também normalizado.
+      const foundationSecret = env.BOOTSTRAP_TOKEN
+        ? normalizeFoundationCode(env.BOOTSTRAP_TOKEN) : "";
+      const foundationMatch = !!foundationSecret
+        && timingSafeEqual(normalizeFoundationCode(bootstrap), foundationSecret);
+      if (foundationMatch) {
+        const anyBurocrata = await env.DB.prepare(
+          "SELECT id FROM users WHERE role = 'burocrata' LIMIT 1",
+        ).first();
+        if (anyBurocrata) {
+          // Só a razão vai para o log, nunca o código digitado.
+          console.error("Cadastro recusado: código de fundação correto, mas já existe burocrata.");
+          throw new ApiError(
+            "Esse código de fundação já foi utilizado: a wiki já tem um burocrata. "
+            + "Peça um código de convite temporário à administração.",
+          );
+        }
         role = "burocrata";
       } else {
         invite = await inviteByCode(env, bootstrap);
         if (!invite || inviteStatus(invite) !== "ativo") {
-          throw new ApiError(bootstrap.startsWith("convite-")
-            ? "Código de convite inválido, expirado, revogado ou já esgotado."
-            : "Código de fundação inválido ou já utilizado.");
+          const isInvite = /^convite-/i.test(bootstrap);
+          // Razão + formato (prefixo/tamanho), sem expor o código no log.
+          console.error(
+            `Cadastro recusado: código ${isInvite ? "de convite" : "de fundação"} não confere`
+            + ` (tamanho ${bootstrap.length}, segredo de fundação ${foundationSecret ? "presente" : "ausente"}).`,
+          );
+          throw new ApiError(isInvite
+            ? "Código de convite inválido, expirado, revogado ou já esgotado. Confira se copiou o código inteiro."
+            : "Código de fundação não confere. Confira se é o código mais recente (códigos antigos são revogados) "
+              + "e se copiou inteiro — maiúsculas, hífens e espaços não importam.");
         }
         role = invite.role;
       }

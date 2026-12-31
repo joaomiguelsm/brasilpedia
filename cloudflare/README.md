@@ -52,6 +52,14 @@ burocrata. Guarde o código como uma senha e não o compartilhe. Para
 trocar o código de fundação, basta atualizar o segredo
 (`wrangler secret put BOOTSTRAP_TOKEN`) — o antigo é revogado na hora.
 
+O código é curto e sem caracteres ambíguos (sem `0/O`, `1/l/I`), no
+formato `fundacao-XXXX-XXXX-XXXX-XXXX`, e a conferência ignora
+maiúsculas, hífens, espaços e caracteres invisíveis de um copiar-colar:
+digitar à mão ou colar de outro aparelho não invalida o código por
+formatação. A recusa distingue código que não confere de código já
+utilizado (já existe burocrata) e registra só a razão no log do Worker,
+nunca o código digitado.
+
 ### Códigos temporários de convite
 
 Depois da primeira conta, o caminho normal são os **códigos temporários
