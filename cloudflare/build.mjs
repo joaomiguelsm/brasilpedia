@@ -59,6 +59,20 @@ if (!result.success) {
   throw new Error("build do site público falhou");
 }
 
+// Trava contra regressão do design quebrado: se o Tailwind não varrer o
+// App.tsx (fonte declarada com @source em client/src/theme.css), o CSS sai
+// quase vazio e a página perde todo o layout. Falha o build nesse caso.
+const cssOutputs = result.outputs.filter((o) => o.path.endsWith(".css"));
+const cssText = (await Promise.all(cssOutputs.map((o) => o.text()))).join("\n");
+for (const marker of [".sr-only", ".flex-wrap", ".grid", ".max-w-5xl"]) {
+  if (!cssText.includes(marker)) {
+    throw new Error(
+      `CSS gerado sem a classe ${marker} (${cssText.length} bytes): ` +
+      "o Tailwind não varreu client/src/App.tsx; confira o @source em client/src/theme.css",
+    );
+  }
+}
+
 // Bun emite URLs de assets importados sem o prefixo assets/; corrige.
 const { basename } = await import("node:path");
 const assetFiles = result.outputs.filter((o) => o.kind === "asset").map((o) => basename(o.path));

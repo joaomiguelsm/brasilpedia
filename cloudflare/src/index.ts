@@ -230,7 +230,9 @@ async function handleAuth(env: Env, req: Request, path: string): Promise<Respons
     if (existing) throw new ApiError("Já existe uma conta com esse e-mail. Tente entrar.");
     // Código de fundação: promove a primeira conta a burocrata (dono da wiki).
     let role: Role = "editor";
-    const bootstrap = typeof body.bootstrapToken === "string" ? body.bootstrapToken.trim() : "";
+    // Remove qualquer espaço (inclusive quebras de linha de um copiar-colar):
+    // o código nunca contém espaços, e um espaço no meio o invalidaria.
+    const bootstrap = typeof body.bootstrapToken === "string" ? body.bootstrapToken.replace(/\s+/g, "") : "";
     if (bootstrap) {
       const anyBurocrata = await env.DB.prepare(
         "SELECT id FROM users WHERE role = 'burocrata' LIMIT 1",

@@ -1,6 +1,12 @@
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
 
+/* Fonte explícita das classes utilitárias: a detecção automática do
+   Tailwind depende da pasta de onde o build roda e, no build do site
+   público (cloudflare/), não enxergava ../client/src/App.tsx — o CSS
+   saía quase vazio e o layout quebrava no celular. */
+@source "./App.tsx";
+
 @theme {
   --text-xs: 12px;
   --text-xs--line-height: 16px;

@@ -1914,7 +1914,8 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
           <div>
             <label htmlFor="auth-fundacao" className="font-medium">Código de fundação</label>
             <input id="auth-fundacao" value={bootstrapToken} onChange={(e) => setBootstrapToken(e.target.value)}
-              autoComplete="off" maxLength={200} className={`${inputCls} mt-1`} />
+              autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              maxLength={200} className={`${inputCls} mt-1`} />
             <p className="mt-1 text-xs text-[var(--dim)]">
               Só para a primeira conta de burocrata, criada por quem hospeda a wiki. Se você não recebeu um código, deixe vazio.
             </p>
