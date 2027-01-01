@@ -11,7 +11,7 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/actions", "/api/*", "/media/*", "/assets/app-*.js", "/", "/index.html"]
+    "run_worker_first": ["/actions", "/api/*", "/media/*", "/assets/app-*.js", "/sitemap.xml", "/robots.txt", "/feed.xml", "/", "/index.html"]
   },
   "d1_databases": [
     {
@@ -31,4 +31,6 @@
   "observability": { "enabled": true }
   // Segredos (nunca neste arquivo): wrangler secret put TURNSTILE_SECRET
   //                                   wrangler secret put BOOTSTRAP_TOKEN
+  //                                   wrangler secret put RESEND_API_KEY   (ou BREVO_API_KEY)
+  //                                   wrangler secret put EMAIL_FROM
 }

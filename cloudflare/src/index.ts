@@ -10,7 +10,7 @@
 // A interface fala o mesmo protocolo de ações do espaço Muse:
 //   POST /actions { action, args }  ->  { data } | { error }
 // e os endpoints de conta/mídia:
-//   POST /api/auth/register|login|logout|change-password
+//   POST /api/auth/register|login|logout|change-password|forgot-password|reset-password
 //   POST /api/media (multipart)     GET /media/<chave>
 
 export interface Env {
@@ -20,6 +20,11 @@ export interface Env {
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET?: string;
   BOOTSTRAP_TOKEN?: string;
+  // Envio de e-mail gratuito (esqueci minha senha): Resend ou Brevo.
+  RESEND_API_KEY?: string;
+  BREVO_API_KEY?: string;
+  EMAIL_FROM?: string;
+  EMAIL_FROM_NAME?: string;
 }
 
 type Role = "editor" | "revisor" | "administrador" | "burocrata";
@@ -387,11 +392,21 @@ async function handleAuth(env: Env, req: Request, path: string): Promise<Respons
     if (invite && !(await claimInviteUse(env, invite.id, id, displayName))) {
       throw new ApiError("Código de convite inválido, expirado, revogado ou já esgotado.");
     }
-    await env.DB.prepare(
-      `INSERT INTO users (id, public_id, email, password_hash, password_salt, password_iterations,
-         display_name, bio, role, blocked, profile_public, show_contributions, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, 0, 1, 1, ?, ?)`,
-    ).bind(id, newPublicId(), email, hash, salt, PBKDF2_ITERATIONS, displayName, role, now, now).run();
+    try {
+      await env.DB.prepare(
+        `INSERT INTO users (id, public_id, email, password_hash, password_salt, password_iterations,
+           display_name, bio, role, blocked, profile_public, show_contributions, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, 0, 1, 1, ?, ?)`,
+      ).bind(id, newPublicId(), email, hash, salt, PBKDF2_ITERATIONS, displayName, role, now, now).run();
+    } catch (e) {
+      if (invite) {
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM invite_code_uses WHERE code_id = ? AND user_id = ?").bind(invite.id, id),
+          env.DB.prepare("UPDATE invite_codes SET uses_count = MAX(0, uses_count - 1) WHERE id = ?").bind(invite.id),
+        ]);
+      }
+      throw e;
+    }
     const cookie = await startSession(env, id);
     return json({ ok: true }, 200, { "set-cookie": cookie });
   }
@@ -454,7 +469,189 @@ async function handleAuth(env: Env, req: Request, path: string): Promise<Respons
     return json({ ok: true }, 200, { "set-cookie": cookie });
   }
 
+  if (path === "/api/auth/forgot-password") {
+    if ((!env.RESEND_API_KEY && !env.BREVO_API_KEY) || !env.EMAIL_FROM) {
+      throw new ApiError(
+        "A recuperação de senha por e-mail ainda não está configurada neste servidor. Peça ajuda à administração.",
+        503,
+      );
+    }
+    const email = str(body.email, 254).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+      throw new ApiError("Informe um e-mail válido.");
+    }
+    await rateLimit(env, `forgot:${ip}`, 10, 3600 * 1000);
+    await rateLimit(env, `forgot-email:${email}`, 5, 3600 * 1000);
+    await verifyTurnstile(env, req, body.turnstileToken);
+
+    const genericMessage =
+      "Se existir uma conta com esse e-mail, enviamos um link para redefinir a senha. Confira também a caixa de spam.";
+    const user = await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first<UserRow>();
+    if (!user || user.blocked) {
+      return json({ ok: true, message: genericMessage });
+    }
+
+    const token = randomToken(32);
+    const now = Date.now();
+    const expiresAt = now + 60 * 60 * 1000; // 1 hora
+    await env.DB.batch([
+      env.DB.prepare("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL")
+        .bind(now, user.id),
+      env.DB.prepare(
+        "INSERT INTO password_resets (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+      ).bind(await sha256Hex(token), user.id, now, expiresAt),
+    ]);
+    if (Math.random() < 0.05) {
+      await env.DB.prepare("DELETE FROM password_resets WHERE expires_at < ?")
+        .bind(now - 24 * 3600 * 1000).run();
+    }
+
+    const origin = new URL(req.url).origin;
+    const resetUrl = `${origin}/?reset=${encodeURIComponent(token)}`;
+    const sent = await sendPasswordResetEmail(env, email, user.display_name, resetUrl);
+    if (!sent) {
+      // Remove o token que não chegou a ser enviado para não deixar registro morto.
+      await env.DB.prepare("DELETE FROM password_resets WHERE token_hash = ?")
+        .bind(await sha256Hex(token)).run();
+    }
+    return json({ ok: true, message: genericMessage });
+  }
+
+  if (path === "/api/auth/reset-password") {
+    const token = typeof body.token === "string" ? body.token.trim() : "";
+    const next = typeof body.newPassword === "string" ? body.newPassword : "";
+    const confirm = typeof body.passwordConfirm === "string" ? body.passwordConfirm : "";
+    if (!token || token.length > 200) {
+      throw new ApiError("Este link de redefinição é inválido ou expirou. Peça um novo link.", 400);
+    }
+    if (next.length < 10 || next.length > 200) {
+      throw new ApiError("A nova senha precisa ter entre 10 e 200 caracteres.");
+    }
+    if (next !== confirm) {
+      throw new ApiError("As senhas não coincidem. Confira os dois campos e tente de novo.");
+    }
+    await rateLimit(env, `reset:${ip}`, 15, 15 * 60 * 1000);
+
+    const now = Date.now();
+    const tokenHash = await sha256Hex(token);
+    const row = await env.DB.prepare(
+      "SELECT id, user_id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
+    ).bind(tokenHash, now).first<{ id: number; user_id: string }>();
+    if (!row) {
+      throw new ApiError("Este link de redefinição é inválido ou expirou. Peça um novo link.", 400);
+    }
+
+    const claimed = await env.DB.prepare(
+      "UPDATE password_resets SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?",
+    ).bind(now, row.id, now).run();
+    if (!claimed.meta.changes) {
+      throw new ApiError("Este link de redefinição já foi usado ou expirou. Peça um novo link.", 400);
+    }
+
+    const user = await env.DB.prepare("SELECT id, blocked FROM users WHERE id = ?")
+      .bind(row.user_id).first<{ id: string; blocked: number }>();
+    if (!user || user.blocked) {
+      throw new ApiError("Não foi possível redefinir a senha desta conta.", 403);
+    }
+
+    const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+    const newHash = await hashPassword(next, salt, PBKDF2_ITERATIONS);
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?, updated_at = ? WHERE id = ?",
+      ).bind(newHash, salt, PBKDF2_ITERATIONS, now, user.id),
+      env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+      env.DB.prepare("UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL")
+        .bind(now, user.id),
+    ]);
+    return json({ ok: true });
+  }
+
   throw new ApiError("Rota não encontrada.", 404);
+}
+
+/**
+ * Envia o e-mail de redefinição usando Resend ou Brevo (ambos com plano gratuito
+ * e API HTTP compatível com Cloudflare Workers). Retorna false sem vazar segredos
+ * ou o token caso o provedor recuse o envio.
+ */
+async function sendPasswordResetEmail(
+  env: Env, toEmail: string, displayName: string, resetUrl: string,
+): Promise<boolean> {
+  const fromEmail = env.EMAIL_FROM ?? "";
+  const fromName = env.EMAIL_FROM_NAME?.trim() || "Brasilpédia";
+  const subject = "Redefinir sua senha na Brasilpédia";
+  const text = [
+    `Olá, ${displayName}!`,
+    "",
+    "Recebemos um pedido para redefinir a senha da sua conta na Brasilpédia.",
+    "Abra o link abaixo para escolher uma nova senha (ele vale por 1 hora e só pode ser usado uma vez):",
+    "",
+    resetUrl,
+    "",
+    "Se você não pediu isso, pode ignorar este e-mail — sua senha continua igual.",
+  ].join("\n");
+  const safeName = displayName.replace(/[&<>"']/g, (ch) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] ?? ch));
+  const safeUrl = resetUrl.replace(/[&<>"']/g, (ch) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] ?? ch));
+  const html = `<!doctype html><html lang="pt-BR"><body style="font-family:system-ui,-apple-system,sans-serif;color:#202122;line-height:1.5;max-width:520px;margin:0 auto;padding:24px;">
+<h2 style="font-family:Georgia,serif;font-weight:400;margin:0 0 16px;">Brasil<span style="color:#3366cc;">pédia</span></h2>
+<p>Olá, <strong>${safeName}</strong>!</p>
+<p>Recebemos um pedido para redefinir a senha da sua conta. Clique no botão abaixo para escolher uma nova senha:</p>
+<p style="margin:24px 0;"><a href="${safeUrl}" style="background:#3366cc;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:3px;display:inline-block;font-weight:600;">Redefinir minha senha</a></p>
+<p style="font-size:13px;color:#54595d;">Ou copie e cole este link no navegador:<br><a href="${safeUrl}" style="color:#3366cc;word-break:break-all;">${safeUrl}</a></p>
+<p style="font-size:13px;color:#54595d;">Este link expira em <strong>1 hora</strong> e só pode ser usado uma vez. Se você não pediu isso, ignore este e-mail — sua senha continua igual.</p>
+</body></html>`;
+
+  try {
+    if (env.RESEND_API_KEY) {
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${env.RESEND_API_KEY}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          from: `${fromName} <${fromEmail}>`,
+          to: [toEmail],
+          subject,
+          text,
+          html,
+        }),
+      });
+      if (!res.ok) {
+        console.error(`Falha ao enviar e-mail via Resend: HTTP ${res.status}`);
+        return false;
+      }
+      return true;
+    }
+    if (env.BREVO_API_KEY) {
+      const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: {
+          "api-key": env.BREVO_API_KEY,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          sender: { name: fromName, email: fromEmail },
+          to: [{ email: toEmail, name: displayName }],
+          subject,
+          textContent: text,
+          htmlContent: html,
+        }),
+      });
+      if (!res.ok) {
+        console.error(`Falha ao enviar e-mail via Brevo: HTTP ${res.status}`);
+        return false;
+      }
+      return true;
+    }
+    return false;
+  } catch (e) {
+    console.error("Erro ao enviar e-mail de redefinição:", e instanceof Error ? e.name : String(e));
+    return false;
+  }
 }
 
 // ---------- ações da wiki (mesmo contrato do espaço Muse) ----------
@@ -509,8 +706,9 @@ const actions: Record<string, (env: Env, user: UserRow | null, args: Args) => Pr
   async getHome(env, user) {
     const articles = await publishedArticles(env);
     const { results: revisions } = await env.DB.prepare(
-      "SELECT * FROM revisions ORDER BY id DESC LIMIT 200",
+      "SELECT id, article_id, title, editor_name, edit_summary, created_at FROM revisions ORDER BY id DESC LIMIT 200",
     ).all<{ id: number; article_id: number; title: string; editor_name: string; edit_summary: string; created_at: number }>();
+    const totalRevisions = await env.DB.prepare("SELECT COUNT(*) AS n FROM revisions").first<{ n: number }>();
     const contributors = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>();
     const byId = new Map(articles.map((a) => [a.id, a]));
     const revCount = new Map<number, number>();
@@ -525,7 +723,7 @@ const actions: Record<string, (env: Env, user: UserRow | null, args: Args) => Pr
       me: meOf(user), canContribute: !!user && !user.blocked,
       authMode: "cloudflare", turnstileSiteKey: env.TURNSTILE_SITE_KEY ?? "",
       stats: {
-        articles: articles.length, revisions: revisions.length,
+        articles: articles.length, revisions: totalRevisions?.n ?? revisions.length,
         contributors: contributors?.n ?? 0, categories: catMap.size,
       },
       featured: featured ? articleCard(featured) : null,
@@ -900,6 +1098,9 @@ const actions: Record<string, (env: Env, user: UserRow | null, args: Args) => Pr
     if (!target) throw new ApiError("Colaborador não encontrado.", 404);
     if (target.id === me.id) throw new ApiError("Você não pode bloquear a si mesmo.");
     if (target.role === "burocrata") throw new ApiError("Burocratas não podem ser bloqueados.");
+    if (me.role !== "burocrata" && ROLE_RANK[target.role] >= ROLE_RANK.administrador) {
+      throw new ApiError("Só um burocrata pode bloquear ou desbloquear outro administrador.", 403);
+    }
     const blocked = args.blocked === true;
     await env.DB.batch([
       env.DB.prepare("UPDATE users SET blocked = ?, updated_at = ? WHERE id = ?")
@@ -1074,7 +1275,12 @@ async function handleMediaUpload(env: Env, req: Request): Promise<Response> {
 }
 
 async function handleMediaGet(env: Env, req: Request, path: string): Promise<Response> {
-  const key = decodeURIComponent(path.slice(1));
+  let key: string;
+  try {
+    key = decodeURIComponent(path.slice(1));
+  } catch {
+    throw new ApiError("Imagem não encontrada.", 404);
+  }
   if (!key.startsWith("media/") || key.includes("..")) throw new ApiError("Imagem não encontrada.", 404);
   const object = await env.MEDIA.get(key);
   if (!object) throw new ApiError("Imagem não encontrada.", 404);
@@ -1088,6 +1294,110 @@ async function handleMediaGet(env: Env, req: Request, path: string): Promise<Res
     return new Response(null, { status: 304, headers });
   }
   return new Response(object.body, { headers });
+}
+
+// ---------- SEO, RSS e API pública de leitura ----------
+
+function xmlEsc(s: string): string {
+  return s.replace(/[&<>"']/g, (ch) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }[ch] ?? ch));
+}
+
+async function handleSitemap(env: Env, origin: string): Promise<Response> {
+  const { results } = await env.DB.prepare(
+    "SELECT slug, updated_at FROM articles WHERE status = 'published' ORDER BY updated_at DESC LIMIT 5000",
+  ).all<{ slug: string; updated_at: number }>();
+  const staticPages = ["/", "/mudancas-recentes", "/ajuda/sobre", "/ajuda/regras", "/ajuda/privacidade", "/ajuda/licenca", "/ajuda/cargos"];
+  const urls = [
+    ...staticPages.map((p) => `  <url><loc>${xmlEsc(origin + p)}</loc></url>`),
+    ...results.map((a) =>
+      `  <url><loc>${xmlEsc(`${origin}/artigo/${encodeURIComponent(a.slug)}`)}</loc>` +
+      `<lastmod>${new Date(a.updated_at).toISOString().slice(0, 10)}</lastmod></url>`),
+  ];
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>\n`;
+  return new Response(xml, {
+    headers: {
+      "content-type": "application/xml; charset=utf-8",
+      "cache-control": "public, max-age=3600",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+async function handleRssFeed(env: Env, origin: string): Promise<Response> {
+  const { results } = await env.DB.prepare(
+    `SELECT r.id, r.title, r.editor_name, r.edit_summary, r.created_at, a.slug
+     FROM revisions r JOIN articles a ON a.id = r.article_id
+     WHERE a.status = 'published' ORDER BY r.id DESC LIMIT 30`,
+  ).all<{ id: number; title: string; editor_name: string; edit_summary: string; created_at: number; slug: string }>();
+  const items = results.map((r) => {
+    const link = `${origin}/artigo/${encodeURIComponent(r.slug)}`;
+    const revLink = `${origin}/revisao/${r.id}`;
+    return [
+      "    <item>",
+      `      <title>${xmlEsc(r.title)}</title>`,
+      `      <link>${xmlEsc(link)}</link>`,
+      `      <guid isPermaLink="true">${xmlEsc(revLink)}</guid>`,
+      `      <pubDate>${new Date(r.created_at).toUTCString()}</pubDate>`,
+      `      <description>${xmlEsc(`${r.edit_summary || "Edição"} — por ${r.editor_name}`)}</description>`,
+      "    </item>",
+    ].join("\n");
+  });
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+    "  <channel>",
+    "    <title>Brasilpédia — Mudanças recentes</title>",
+    `    <link>${xmlEsc(origin)}</link>`,
+    "    <description>Últimas edições da Brasilpédia, a enciclopédia livre do Brasil (CC BY-SA 4.0).</description>",
+    "    <language>pt-br</language>",
+    `    <atom:link href="${xmlEsc(origin + "/feed.xml")}" rel="self" type="application/rss+xml" />`,
+    ...items,
+    "  </channel>",
+    "</rss>",
+  ].join("\n");
+  return new Response(xml, {
+    headers: {
+      "content-type": "application/rss+xml; charset=utf-8",
+      "cache-control": "public, max-age=600",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+async function handlePublicApi(env: Env, path: string, url: URL): Promise<Response> {
+  const cors = {
+    "access-control-allow-origin": "*",
+    "cache-control": "public, max-age=300",
+  };
+  if (path === "/api/v1/articles") {
+    const q = normalize(str(url.searchParams.get("q") ?? "", 200));
+    const category = str(url.searchParams.get("category") ?? "", 60);
+    const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 25));
+    const articles = await publishedArticles(env);
+    const filtered = articles
+      .filter((a) => !category || a.category === category)
+      .filter((a) => !q || normalize(a.title).includes(q) || normalize(a.summary).includes(q) || normalize(a.tags).includes(q))
+      .slice(0, limit)
+      .map(articleCard);
+    return json({ license: "CC BY-SA 4.0", count: filtered.length, articles: filtered }, 200, cors);
+  }
+  const match = /^\/api\/v1\/articles\/([^/]+)$/.exec(path);
+  if (match?.[1]) {
+    let slug: string;
+    try { slug = decodeURIComponent(match[1]); } catch { throw new ApiError("Artigo não encontrado.", 404); }
+    const article = await articleBySlug(env, slug);
+    if (!article || article.status !== "published") throw new ApiError("Artigo não encontrado.", 404);
+    const { results: revs } = await env.DB.prepare(
+      "SELECT editor_name FROM revisions WHERE article_id = ? ORDER BY id ASC",
+    ).bind(article.id).all<{ editor_name: string }>();
+    return json({
+      license: "CC BY-SA 4.0",
+      article: { ...articleCard(article), content: article.content },
+      contributors: [...new Set(revs.map((r) => r.editor_name))],
+    }, 200, cors);
+  }
+  throw new ApiError("Rota não encontrada.", 404);
 }
 
 // ---------- entrada ----------
@@ -1109,6 +1419,27 @@ export default {
     const url = new URL(req.url);
     const path = url.pathname;
     try {
+      if (path === "/sitemap.xml") {
+        if (req.method !== "GET" && req.method !== "HEAD") throw new ApiError("Método não permitido.", 405);
+        return await handleSitemap(env, url.origin);
+      }
+      if (path === "/robots.txt") {
+        if (req.method !== "GET" && req.method !== "HEAD") throw new ApiError("Método não permitido.", 405);
+        return new Response(`User-agent: *\nAllow: /\nSitemap: ${url.origin}/sitemap.xml\n`, {
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "public, max-age=86400",
+          },
+        });
+      }
+      if (path === "/feed.xml") {
+        if (req.method !== "GET" && req.method !== "HEAD") throw new ApiError("Método não permitido.", 405);
+        return await handleRssFeed(env, url.origin);
+      }
+      if (path.startsWith("/api/v1/")) {
+        if (req.method !== "GET" && req.method !== "HEAD") throw new ApiError("Método não permitido.", 405);
+        return await handlePublicApi(env, path, url);
+      }
       if (path === "/actions") {
         if (req.method !== "POST") throw new ApiError("Método não permitido.", 405);
         checkOrigin(req);
@@ -1176,11 +1507,7 @@ export default {
         "base-uri 'self'; form-action 'self'");
       return new Response(assetRes.body, { status: assetRes.status, headers });
     } catch (e) {
-      if (e instanceof ApiError) {
-        return path === "/actions"
-          ? json({ error: e.message }, e.status)
-          : json({ error: e.message }, e.status);
-      }
+      if (e instanceof ApiError) return json({ error: e.message }, e.status);
       console.error("Erro inesperado:", e instanceof Error ? `${e.name}: ${e.message}` : String(e));
       return json({ error: "Algo deu errado no servidor. Tente de novo em instantes." }, 500);
     }

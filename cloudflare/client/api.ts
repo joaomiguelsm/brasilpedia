@@ -32,6 +32,8 @@ export const authApi = {
   login: (args: unknown) => postJson<{ ok: true }>("/api/auth/login", args),
   logout: () => postJson<{ ok: true }>("/api/auth/logout", {}),
   changePassword: (args: unknown) => postJson<{ ok: true }>("/api/auth/change-password", args),
+  forgotPassword: (args: unknown) => postJson<{ ok: true; message: string }>("/api/auth/forgot-password", args),
+  resetPassword: (args: unknown) => postJson<{ ok: true }>("/api/auth/reset-password", args),
 };
 
 export async function uploadMedia(file: File): Promise<{ url: string }> {

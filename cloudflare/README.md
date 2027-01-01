@@ -98,6 +98,12 @@ bun run db:migrate:remote
 bunx wrangler secret put BOOTSTRAP_TOKEN    # código de fundação, longo e aleatório
 bunx wrangler secret put TURNSTILE_SECRET   # segredo do widget Turnstile
 
+# 2b) Opcional — "Esqueci minha senha" (plano gratuito):
+#     Configure RESEND_API_KEY (Resend: 3.000/mês) OU BREVO_API_KEY (Brevo: 300/dia)
+#     e o remetente verificado em EMAIL_FROM (ex.: noreply@seudominio.com.br).
+bunx wrangler secret put RESEND_API_KEY     # ou: bunx wrangler secret put BREVO_API_KEY
+bunx wrangler secret put EMAIL_FROM
+
 # 3) Chave pública do Turnstile em vars.TURNSTILE_SITE_KEY (wrangler.jsonc),
 #    com o domínio do site liberado no widget.
 
@@ -118,6 +124,23 @@ imutável pelo hash no nome.
 
 Para desenvolver localmente: copie `.dev.vars.example` para `.dev.vars`,
 rode `bun run db:migrate:local` e `bun run dev`.
+
+### Deploy automático (GitHub Actions)
+
+O workflow [`.github/workflows/deploy-cloudflare.yml`](../.github/workflows/deploy-cloudflare.yml)
+roda `tsc --noEmit` e `bun run build` em todo PR/push para `main`. No `push`
+para `main`, ele também aplica as migrações do D1 e publica o Worker via
+Wrangler.
+
+Para ativar, cadastre dois segredos no repositório (**Settings → Secrets and
+variables → Actions**):
+
+- `CLOUDFLARE_API_TOKEN`: token da Cloudflare com permissão de editar Workers e D1.
+- `CLOUDFLARE_ACCOUNT_ID`: ID da sua conta Cloudflare.
+
+Os segredos de execução do app (`BOOTSTRAP_TOKEN`, `TURNSTILE_SECRET`,
+`RESEND_API_KEY`/`BREVO_API_KEY`, `EMAIL_FROM`) continuam guardados direto
+no Worker via `wrangler secret put`.
 
 ## Estrutura
 

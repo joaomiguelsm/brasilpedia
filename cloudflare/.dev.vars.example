@@ -3,3 +3,10 @@
 TURNSTILE_SECRET=
 # Código de fundação: quem se cadastrar com ele vira o primeiro burocrata.
 BOOTSTRAP_TOKEN=troque-por-um-codigo-longo-e-aleatorio
+# Recuperação de senha ("Esqueci minha senha") — configure UM provedor gratuito:
+# Resend (3.000 e-mails/mês grátis) OU Brevo (300 e-mails/dia grátis).
+RESEND_API_KEY=
+BREVO_API_KEY=
+# Remetente verificado no provedor escolhido (ex.: noreply@seudominio.com.br):
+EMAIL_FROM=
+EMAIL_FROM_NAME=Brasilpédia

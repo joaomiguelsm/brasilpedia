@@ -35,7 +35,7 @@ type View =
   | { kind: "user"; userId: string }
   | { kind: "admin" }
   | { kind: "help"; page: HelpPage }
-  | { kind: "auth"; mode: "login" | "register" }
+  | { kind: "auth"; mode: "login" | "register" | "forgot" | "reset"; resetToken?: string }
   | { kind: "revision"; revisionId: number };
 
 type HelpPage = "sobre" | "regras" | "privacidade" | "licenca" | "cargos";
@@ -50,6 +50,148 @@ type Navigate = (v: View) => void;
 function slugify(title: string): string {
   return title.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "artigo";
+}
+
+// ---------- Roteamento por URL (History API) ----------
+
+function viewToUrl(v: View): string {
+  switch (v.kind) {
+    case "home": return "/";
+    case "article": {
+      const qs = v.tab === "artigo" ? "" : `?aba=${v.tab}`;
+      return `/artigo/${encodeURIComponent(v.slug)}${qs}`;
+    }
+    case "edit": {
+      if (v.slug) return `/editar/${encodeURIComponent(v.slug)}`;
+      const qs = v.prefillTitle ? `?titulo=${encodeURIComponent(v.prefillTitle)}` : "";
+      return `/editar${qs}`;
+    }
+    case "search": {
+      const params = new URLSearchParams();
+      if (v.query) params.set("q", v.query);
+      if (v.category) params.set("categoria", v.category);
+      const qs = params.toString();
+      return qs ? `/busca?${qs}` : "/busca";
+    }
+    case "recent": return "/mudancas-recentes";
+    case "watchlist": return "/vigiados";
+    case "profile": return "/perfil";
+    case "user": return `/usuario/${encodeURIComponent(v.userId)}`;
+    case "admin": return "/admin";
+    case "help": return `/ajuda/${v.page}`;
+    case "revision": return `/revisao/${v.revisionId}`;
+    case "auth":
+      if (v.mode === "register") return "/criar-conta";
+      if (v.mode === "forgot") return "/recuperar-senha";
+      if (v.mode === "reset") return "/redefinir-senha";
+      return "/entrar";
+  }
+}
+
+const HELP_PAGES: HelpPage[] = ["sobre", "regras", "privacidade", "licenca", "cargos"];
+
+function urlToView(pathname: string, search: string): View {
+  const params = new URLSearchParams(search);
+  const resetToken = params.get("reset")?.trim();
+  if (resetToken) return { kind: "auth", mode: "reset", resetToken };
+  const p = pathname.replace(/\/+$/, "") || "/";
+  if (p === "/") return { kind: "home" };
+  if (p === "/mudancas-recentes") return { kind: "recent" };
+  if (p === "/vigiados") return { kind: "watchlist" };
+  if (p === "/perfil") return { kind: "profile" };
+  if (p === "/admin") return { kind: "admin" };
+  if (p === "/entrar") return { kind: "auth", mode: "login" };
+  if (p === "/criar-conta") return { kind: "auth", mode: "register" };
+  if (p === "/recuperar-senha") return { kind: "auth", mode: "forgot" };
+  if (p === "/redefinir-senha") return { kind: "auth", mode: "reset" };
+  if (p === "/busca") {
+    return { kind: "search", query: params.get("q") ?? "", category: params.get("categoria") ?? "" };
+  }
+  if (p === "/editar") {
+    const title = params.get("titulo") ?? undefined;
+    return { kind: "edit", slug: null, prefillTitle: title };
+  }
+  let m: RegExpExecArray | null;
+  if ((m = /^\/artigo\/([^/]+)$/.exec(p)) && m[1]) {
+    const aba = params.get("aba");
+    const tab = aba === "discussao" || aba === "historico" ? aba : "artigo";
+    try { return { kind: "article", slug: decodeURIComponent(m[1]), tab }; } catch { return { kind: "home" }; }
+  }
+  if ((m = /^\/editar\/([^/]+)$/.exec(p)) && m[1]) {
+    try { return { kind: "edit", slug: decodeURIComponent(m[1]) }; } catch { return { kind: "home" }; }
+  }
+  if ((m = /^\/usuario\/([^/]+)$/.exec(p)) && m[1]) {
+    try { return { kind: "user", userId: decodeURIComponent(m[1]) }; } catch { return { kind: "home" }; }
+  }
+  if ((m = /^\/ajuda\/([^/]+)$/.exec(p)) && m[1]) {
+    const page = m[1] as HelpPage;
+    if (HELP_PAGES.includes(page)) return { kind: "help", page };
+  }
+  if ((m = /^\/revisao\/(\d+)$/.exec(p)) && m[1]) {
+    return { kind: "revision", revisionId: Number(m[1]) };
+  }
+  return { kind: "home" };
+}
+
+// ---------- Sumário automático (ToC) ----------
+
+interface TocItem { id: string; level: number; text: string }
+
+function extractToc(content: string): TocItem[] {
+  const items: TocItem[] = [];
+  const used = new Map<string, number>();
+  for (const raw of content.split("\n")) {
+    const m = /^(#{2,3})\s+(.*)$/.exec(raw.trimEnd());
+    if (!m) continue;
+    const level = (m[1] ?? "##").length;
+    const text = (m[2] ?? "").replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_s, t, l) => (l || t).trim()).trim();
+    if (!text) continue;
+    const base = slugify(text);
+    const n = used.get(base) ?? 0;
+    used.set(base, n + 1);
+    items.push({ id: n === 0 ? `sec-${base}` : `sec-${base}-${n}`, level, text });
+  }
+  return items;
+}
+
+// ---------- Diff simples linha a linha (LCS) ----------
+
+type DiffLine = { kind: "same" | "add" | "del"; text: string };
+
+function computeLineDiff(beforeText: string, afterText: string): DiffLine[] {
+  const a = beforeText.split("\n");
+  const b = afterText.split("\n");
+  if (a.length * b.length > 250_000) {
+    // Fallback rápido para textos muito grandes
+    const out: DiffLine[] = [];
+    const max = Math.max(a.length, b.length);
+    for (let i = 0; i < max; i++) {
+      if (a[i] === b[i]) out.push({ kind: "same", text: a[i] ?? "" });
+      else {
+        if (i < a.length) out.push({ kind: "del", text: a[i] ?? "" });
+        if (i < b.length) out.push({ kind: "add", text: b[i] ?? "" });
+      }
+    }
+    return out;
+  }
+  const dp: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      if (a[i] === b[j]) dp[i]![j] = 1 + (dp[i + 1]?.[j + 1] ?? 0);
+      else dp[i]![j] = Math.max(dp[i + 1]?.[j] ?? 0, dp[i]?.[j + 1] ?? 0);
+    }
+  }
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push({ kind: "same", text: a[i] ?? "" }); i++; j++; }
+    else if ((dp[i + 1]?.[j] ?? 0) >= (dp[i]?.[j + 1] ?? 0)) { out.push({ kind: "del", text: a[i] ?? "" }); i++; }
+    else { out.push({ kind: "add", text: b[j] ?? "" }); j++; }
+  }
+  while (i < a.length) { out.push({ kind: "del", text: a[i++] ?? "" }); }
+  while (j < b.length) { out.push({ kind: "add", text: b[j++] ?? "" }); }
+  return out;
 }
 
 function fmtDate(iso: string): string {
@@ -85,7 +227,8 @@ function renderInline(text: string, nav: Navigate, existing: Set<string>, depth 
       const slug = slugify(title);
       const exists = existing.has(slug);
       out.push(
-        <a key={key++} href="#" className={exists ? "wiki-link" : "wiki-redlink"}
+        <a key={key++} href={exists ? `/artigo/${encodeURIComponent(slug)}` : `/editar?titulo=${encodeURIComponent(title)}`}
+          className={exists ? "wiki-link" : "wiki-redlink"}
           title={exists ? title : `${title} (artigo ainda não existe)`}
           onClick={(e) => { e.preventDefault(); nav(exists
             ? { kind: "article", slug, tab: "artigo" }
@@ -116,10 +259,19 @@ function ArticleBody({ content, nav, existingSlugs }: { content: string; nav: Na
   const existing = new Set(existingSlugs);
   const lines = content.split("\n");
   const blocks: ReactNode[] = [];
+  const usedIds = new Map<string, number>();
   let para: string[] = [];
   let list: { ordered: boolean; items: string[] } | null = null;
   let quote: string[] = [];
   let key = 0;
+
+  const headingId = (rawText: string) => {
+    const clean = rawText.replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_s, t, l) => (l || t).trim()).trim();
+    const base = slugify(clean);
+    const n = usedIds.get(base) ?? 0;
+    usedIds.set(base, n + 1);
+    return n === 0 ? `sec-${base}` : `sec-${base}-${n}`;
+  };
 
   const flushPara = () => {
     if (para.length) {
@@ -153,8 +305,9 @@ function ArticleBody({ content, nav, existingSlugs }: { content: string; nav: Na
       flushAll();
       const level = (heading[1] ?? "##").length;
       const text = heading[2] ?? "";
-      if (level === 2) blocks.push(<h2 key={key++}>{renderInline(text, nav, existing)}</h2>);
-      else if (level === 3) blocks.push(<h3 key={key++}>{renderInline(text, nav, existing)}</h3>);
+      const id = level <= 3 ? headingId(text) : undefined;
+      if (level === 2) blocks.push(<h2 key={key++} id={id}>{renderInline(text, nav, existing)}</h2>);
+      else if (level === 3) blocks.push(<h3 key={key++} id={id}>{renderInline(text, nav, existing)}</h3>);
       else blocks.push(<h4 key={key++}>{renderInline(text, nav, existing)}</h4>);
       continue;
     }
@@ -178,9 +331,9 @@ function ArticleBody({ content, nav, existingSlugs }: { content: string; nav: Na
 function RoleBadge({ role }: { role: Role }) {
   const styles: Record<Role, string> = {
     editor: "bg-[var(--box)] text-[var(--dim)] border-[var(--border-soft)]",
-    revisor: "bg-emerald-50 text-emerald-800 border-emerald-300",
-    administrador: "bg-amber-50 text-amber-900 border-amber-300",
-    burocrata: "bg-violet-50 text-violet-900 border-violet-300",
+    revisor: "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-700",
+    administrador: "bg-amber-50 text-amber-900 border-amber-300 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-700",
+    burocrata: "bg-violet-50 text-violet-900 border-violet-300 dark:bg-violet-950/60 dark:text-violet-200 dark:border-violet-700",
   };
   return (
     <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${styles[role]}`}>
@@ -501,7 +654,7 @@ function PseudonymField({ id, value, onChange, disabled, autoComplete }: {
         onChange={(e) => { setHint(""); onChange(e.target.value.slice(0, 40)); }}
         autoComplete={autoComplete}
         autoCapitalize="off" autoCorrect="off" spellCheck={false}
-        placeholder="Ex.: AssisCurioso_4821 — ou gere um no botão acima"
+        placeholder="Ex.: AssisCurioso_4821"
         className={`${inputCls} mt-1`} aria-describedby={`${id}-ajuda`} />
       <div id={`${id}-ajuda`} aria-live="polite" className="mt-1 text-xs">
         {hint && (
@@ -512,7 +665,7 @@ function PseudonymField({ id, value, onChange, disabled, autoComplete }: {
         )}
         {status.kind === "checking" && <p className="text-[var(--dim)]">Verificando disponibilidade…</p>}
         {status.kind === "available" && (
-          <p className="font-medium text-emerald-700">✓ Pseudônimo disponível.</p>
+          <p className="font-medium text-emerald-700 dark:text-emerald-400">✓ Pseudônimo disponível.</p>
         )}
         {status.kind === "taken" && (
           <p className="text-[var(--danger)]">
@@ -625,10 +778,42 @@ function PasswordField({ id, label, value, onChange, autoComplete, showStrength 
 
 // ---------- App ----------
 
+type ThemeMode = "system" | "light" | "dark";
+
 export function App() {
-  const [view, setView] = useState<View>({ kind: "home" });
-  const [searchText, setSearchText] = useState("");
+  const [view, setView] = useState<View>(() => urlToView(window.location.pathname, window.location.search));
+  const [searchText, setSearchText] = useState(() =>
+    new URLSearchParams(window.location.search).get("q") ?? "");
   const [notice, setNotice] = useState("");
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      const saved = window.localStorage.getItem("brasilpedia:theme");
+      return saved === "light" || saved === "dark" ? saved : "system";
+    } catch {
+      return "system";
+    }
+  });
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === "system") root.removeAttribute("data-theme");
+    else root.setAttribute("data-theme", theme);
+    try { window.localStorage.setItem("brasilpedia:theme", theme); } catch { /* sem storage */ }
+  }, [theme]);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("reset")) {
+      url.searchParams.delete("reset");
+      window.history.replaceState({}, "", "/redefinir-senha");
+    }
+  }, []);
+  useEffect(() => {
+    const onPop = () => {
+      setView(urlToView(window.location.pathname, window.location.search));
+      setNotice("");
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
   const viewer = useSpaceViewer();
   const home = useQuery({ queryKey: ["home"], queryFn: () => api.getHome({}) });
   const me: Me = home.data?.me ?? null;
@@ -642,8 +827,26 @@ export function App() {
     onError: (e) => setNotice(errText(e)),
   });
 
-  const nav: Navigate = (v) => { setView(v); setNotice(""); };
+  const nav: Navigate = (v) => {
+    setView(v);
+    setNotice("");
+    const targetUrl = viewToUrl(v);
+    const currentUrl = window.location.pathname + window.location.search;
+    if (currentUrl !== targetUrl) {
+      window.history.pushState({}, "", targetUrl);
+    }
+  };
   useEffect(() => { window.scrollTo({ top: 0 }); }, [view]);
+
+  const cycleTheme = () => {
+    setTheme((t) => (t === "system" ? "light" : t === "light" ? "dark" : "system"));
+  };
+  const themeLabel = theme === "light" ? "☀️" : theme === "dark" ? "🌙" : "◐";
+  const themeTitle = theme === "light"
+    ? "Tema claro (toque para escuro)"
+    : theme === "dark"
+      ? "Tema escuro (toque para automático)"
+      : "Tema automático (toque para claro)";
 
   const random = useMutation({
     mutationFn: () => api.randomArticle({}),
@@ -679,8 +882,10 @@ export function App() {
           </form>
           <nav className="order-2 ml-auto flex items-center gap-1 text-sm sm:order-3" aria-label="Navegação principal">
             <button type="button" className="px-2 py-1.5 wiki-link" onClick={() => random.mutate()}>Aleatório</button>
-            <button type="button" className="hidden px-2 py-1.5 wiki-link sm:block"
-              onClick={() => nav({ kind: "recent" })}>Mudanças recentes</button>
+            <button type="button" onClick={cycleTheme} title={themeTitle} aria-label={themeTitle}
+              className="rounded-sm border border-[var(--border-soft)] bg-[var(--box)] px-2 py-1 text-sm">
+              {themeLabel}
+            </button>
             {canContribute && (
               <button type="button" className={`${btnPrimary} ml-1`}
                 onClick={() => nav({ kind: "edit", slug: null })}>Criar artigo</button>
@@ -756,6 +961,12 @@ export function App() {
           <SearchView key={`${view.query}|${view.category}`} query={view.query} category={view.category}
             nav={nav} canContribute={canContribute} />
         )}
+        {view.kind === "recent" && home.isPending && (
+          <p className="py-10 text-center text-[var(--dim)]">Carregando mudanças recentes…</p>
+        )}
+        {view.kind === "recent" && home.error && (
+          <ErrorNote message={`Não foi possível carregar: ${errText(home.error)}`} />
+        )}
         {view.kind === "recent" && home.data && <RecentView home={home.data} nav={nav} />}
         {view.kind === "watchlist" && <WatchlistView nav={nav} me={me} />}
         {view.kind === "profile" && <ProfileView me={me} nav={nav} canContribute={canContribute} />}
@@ -763,7 +974,9 @@ export function App() {
         {view.kind === "admin" && <AdminView nav={nav} />}
         {view.kind === "help" && <HelpView page={view.page} nav={nav} />}
         {view.kind === "revision" && <RevisionView revisionId={view.revisionId} nav={nav} me={me} />}
-        {view.kind === "auth" && <AuthView key={view.mode} mode={view.mode} nav={nav} />}
+        {view.kind === "auth" && (
+          <AuthView key={view.mode} mode={view.mode} resetToken={view.resetToken} nav={nav} />
+        )}
       </main>
 
       <footer className="border-t border-[var(--border-soft)] bg-[var(--surface)] pb-safe">
@@ -1038,6 +1251,16 @@ function ArticleView({ slug, tab, nav, me, canContribute }: {
   const queryClient = useQueryClient();
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [fontScale, setFontScale] = useState<number>(() => {
+    try {
+      const n = Number(window.localStorage.getItem("brasilpedia:fontScale"));
+      return n >= 0.85 && n <= 1.35 ? n : 1;
+    } catch { return 1; }
+  });
+  useEffect(() => {
+    document.documentElement.style.setProperty("--article-font-scale", String(fontScale));
+    try { window.localStorage.setItem("brasilpedia:fontScale", String(fontScale)); } catch { /* sem storage */ }
+  }, [fontScale]);
   const articleQ = useQuery({ queryKey: ["article", slug], queryFn: () => api.getArticle({ slug }) });
   const invalidate = () => queryClient.invalidateQueries();
 
@@ -1085,6 +1308,7 @@ function ArticleView({ slug, tab, nav, me, canContribute }: {
 
   const a = data.article;
   const myRole = me?.role ?? null;
+  const toc = extractToc(a.content);
   const tabs: [typeof tab, string][] = [
     ["artigo", "Artigo"],
     ["discussao", `Discussão (${data.commentCount})`],
@@ -1093,7 +1317,7 @@ function ArticleView({ slug, tab, nav, me, canContribute }: {
 
   return (
     <div className="pt-4">
-      <div className="flex flex-wrap items-end justify-between gap-2">
+      <div className="no-print flex flex-wrap items-end justify-between gap-2">
         <div role="tablist" aria-label="Abas do artigo" className="flex">
           {tabs.map(([t, label]) => (
             <button key={t} type="button" role="tab" aria-selected={tab === t}
@@ -1108,6 +1332,21 @@ function ArticleView({ slug, tab, nav, me, canContribute }: {
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-2 pb-1">
+          {tab === "artigo" && (
+            <div className="flex items-center rounded-sm border border-[var(--border-soft)] bg-[var(--box)] text-xs" aria-label="Tamanho da fonte">
+              <button type="button" className="px-2 py-1" title="Diminuir fonte"
+                onClick={() => setFontScale((s) => Math.max(0.85, Number((s - 0.1).toFixed(2))))}>A-</button>
+              <button type="button" className="border-x border-[var(--border-soft)] px-2 py-1" title="Tamanho padrão"
+                onClick={() => setFontScale(1)}>A</button>
+              <button type="button" className="px-2 py-1" title="Aumentar fonte"
+                onClick={() => setFontScale((s) => Math.min(1.35, Number((s + 0.1).toFixed(2))))}>A+</button>
+            </div>
+          )}
+          {tab === "artigo" && (
+            <button type="button" className={btnGhost} onClick={() => window.print()}>
+              🖨 Imprimir / PDF
+            </button>
+          )}
           {canContribute && data.canEdit && (
             <button type="button" className={btnPrimary}
               onClick={() => nav({ kind: "edit", slug })}>✏️ Editar</button>
@@ -1149,7 +1388,7 @@ function ArticleView({ slug, tab, nav, me, canContribute }: {
                 <dl className="mt-2 space-y-1.5">
                   <div><dt className="inline font-medium">Categoria: </dt>
                     <dd className="inline">
-                      <a href="#" className="wiki-link"
+                      <a href={`/busca?categoria=${encodeURIComponent(a.category)}`} className="wiki-link"
                         onClick={(e) => { e.preventDefault(); nav({ kind: "search", query: "", category: a.category }); }}>
                         {a.category}
                       </a>
@@ -1164,6 +1403,25 @@ function ArticleView({ slug, tab, nav, me, canContribute }: {
               </aside>
               <div className="min-w-0 flex-1">
                 {a.summary && <p className="article-body mb-4 text-lg">{a.summary}</p>}
+                {toc.length >= 2 && (
+                  <nav aria-label="Sumário do artigo"
+                    className="mb-5 inline-block min-w-56 max-w-full border border-[var(--border-soft)] bg-[var(--box)] px-4 py-3 text-sm">
+                    <p className="font-bold">Conteúdo</p>
+                    <ol className="mt-1.5 space-y-1">
+                      {toc.map((item) => (
+                        <li key={item.id} className={item.level === 3 ? "pl-4" : undefined}>
+                          <a href={`#${item.id}`} className="wiki-link"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              document.getElementById(item.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                            }}>
+                            {item.text}
+                          </a>
+                        </li>
+                      ))}
+                    </ol>
+                  </nav>
+                )}
                 <ArticleBody content={a.content} nav={nav} existingSlugs={data.existingSlugs} />
               </div>
             </div>
@@ -1369,9 +1627,22 @@ function History({ slug, title, nav, me }: { slug: string; title: string; nav: N
 function RevisionView({ revisionId, nav, me }: { revisionId: number; nav: Navigate; me: Me }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState("");
+  const [showDiff, setShowDiff] = useState(false);
   const revQ = useQuery({
     queryKey: ["revision", revisionId],
     queryFn: () => api.getRevision({ revisionId }),
+  });
+  const historyQ = useQuery({
+    queryKey: ["history", revQ.data?.slug ?? ""],
+    queryFn: () => api.getHistory({ slug: revQ.data?.slug ?? "" }),
+    enabled: !!revQ.data?.slug,
+  });
+  const idx = historyQ.data?.revisions.findIndex((x) => x.id === revisionId) ?? -1;
+  const prevId = idx >= 0 ? historyQ.data?.revisions[idx + 1]?.id : undefined;
+  const prevQ = useQuery({
+    queryKey: ["revision", prevId ?? 0],
+    queryFn: () => api.getRevision({ revisionId: prevId ?? 0 }),
+    enabled: showDiff && typeof prevId === "number",
   });
   const revertMut = useMutation({
     mutationFn: () => api.revertArticle({ revisionId }),
@@ -1382,11 +1653,14 @@ function RevisionView({ revisionId, nav, me }: { revisionId: number; nav: Naviga
   if (revQ.error) return <ErrorNote message={errText(revQ.error)} />;
   const r = revQ.data;
   if (!r) return null;
+  const diffLines = showDiff && prevQ.data ? computeLineDiff(prevQ.data.content, r.content) : null;
+  const added = diffLines ? diffLines.filter((l) => l.kind === "add").length : 0;
+  const removed = diffLines ? diffLines.filter((l) => l.kind === "del").length : 0;
   return (
     <div className="pt-5">
       <p className="border border-[var(--warn-border)] bg-[var(--warn-bg)] px-4 py-3 text-sm">
-        Você está vendo uma <strong>revisão antiga</strong> de{" "}
-        <a href="#" className="wiki-link"
+        Você está vendo uma <strong>revisão</strong> de{" "}
+        <a href={`/artigo/${encodeURIComponent(r.slug)}`} className="wiki-link"
           onClick={(e) => { e.preventDefault(); nav({ kind: "article", slug: r.slug, tab: "artigo" }); }}>
           {r.title}
         </a>
@@ -1394,19 +1668,60 @@ function RevisionView({ revisionId, nav, me }: { revisionId: number; nav: Naviga
         {r.isCurrent ? " Esta é a revisão atual." : " Ela pode diferir da versão atual."}
       </p>
       <ErrorNote message={error} />
-      {me && ROLE_RANK[me.role] >= ROLE_RANK.revisor && !r.isCurrent && (
-        <button type="button" className={`${btnGhost} mt-4`} disabled={revertMut.isPending}
-          onClick={() => revertMut.mutate()}>
-          ↩ Reverter o artigo para esta revisão
+      <div className="mt-4 flex flex-wrap gap-2">
+        {typeof prevId === "number" && (
+          <button type="button" className={btnGhost} onClick={() => setShowDiff((d) => !d)}>
+            {showDiff ? "Ver texto renderizado" : "± Comparar com a revisão anterior"}
+          </button>
+        )}
+        {me && ROLE_RANK[me.role] >= ROLE_RANK.revisor && !r.isCurrent && (
+          <button type="button" className={btnGhost} disabled={revertMut.isPending}
+            onClick={() => revertMut.mutate()}>
+            ↩ Reverter o artigo para esta revisão
+          </button>
+        )}
+        <button type="button" className={btnGhost}
+          onClick={() => nav({ kind: "article", slug: r.slug, tab: "historico" })}>
+          Ver histórico completo
         </button>
+      </div>
+      {showDiff ? (
+        <section className="mt-4 border border-[var(--border-soft)] bg-[var(--surface)] px-5 py-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+            <h1 className="font-serif text-xl font-normal">Alterações nesta revisão</h1>
+            {diffLines && (
+              <span className="text-xs text-[var(--dim)]">
+                <strong className="diff-line-add px-1.5 py-0.5">+{added}</strong>{" "}
+                <strong className="diff-line-del px-1.5 py-0.5">-{removed}</strong>
+              </span>
+            )}
+          </div>
+          {prevQ.isPending && <p className="py-4 text-sm text-[var(--dim)]">Calculando diferenças…</p>}
+          {prevQ.error && <ErrorNote message={errText(prevQ.error)} />}
+          {diffLines && (
+            <div className="overflow-x-auto border border-[var(--border-soft)] mono-code text-xs leading-relaxed">
+              {diffLines.map((line, i) => (
+                <div key={i} className={`whitespace-pre-wrap px-2 py-0.5 ${
+                  line.kind === "add" ? "diff-line-add" : line.kind === "del" ? "diff-line-del" : "text-[var(--dim)]"
+                }`}>
+                  <span className="mr-2 inline-block w-3 select-none opacity-70">
+                    {line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}
+                  </span>
+                  {line.text || " "}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : (
+        <article className="mt-4 border border-[var(--border-soft)] bg-[var(--surface)] px-5 py-5 sm:px-7">
+          <h1 className="border-b border-[var(--border)] pb-2 font-serif text-4xl font-normal">{r.title}</h1>
+          {r.summary && <p className="article-body mt-4 text-lg">{r.summary}</p>}
+          <div className="mt-4">
+            <ArticleBody content={r.content} nav={nav} existingSlugs={[]} />
+          </div>
+        </article>
       )}
-      <article className="mt-4 border border-[var(--border-soft)] bg-[var(--surface)] px-5 py-5 sm:px-7">
-        <h1 className="border-b border-[var(--border)] pb-2 font-serif text-4xl font-normal">{r.title}</h1>
-        {r.summary && <p className="article-body mt-4 text-lg">{r.summary}</p>}
-        <div className="mt-4">
-          <ArticleBody content={r.content} nav={nav} existingSlugs={[]} />
-        </div>
-      </article>
     </div>
   );
 }
@@ -1475,11 +1790,17 @@ function EditorView({ slug, prefillTitle, nav, canContribute }: {
   );
 }
 
+interface EditorDraft {
+  title: string; summary: string; category: string; tags: string;
+  content: string; editSummary: string; savedAt: number;
+}
+
 function EditorForm({ nav, slug, initial }: {
   nav: Navigate; slug: string | null;
   initial: { title: string; summary: string; category: string; tags: string; content: string };
 }) {
   const queryClient = useQueryClient();
+  const draftKey = `brasilpedia:draft:${slug ?? "novo"}`;
   const [title, setTitle] = useState(initial.title);
   const [summary, setSummary] = useState(initial.summary);
   const [category, setCategory] = useState(initial.category);
@@ -1490,8 +1811,52 @@ function EditorForm({ nav, slug, initial }: {
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [savedDraft, setSavedDraft] = useState<EditorDraft | null>(() => {
+    try {
+      const raw = window.localStorage.getItem(draftKey);
+      if (!raw) return null;
+      const d = JSON.parse(raw) as EditorDraft;
+      const differs = d.title !== initial.title || d.summary !== initial.summary
+        || d.content !== initial.content || d.category !== initial.category || d.tags !== initial.tags;
+      return differs && (d.title || d.content) ? d : null;
+    } catch { return null; }
+  });
+  const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const { authMode } = useContext(AuthModeContext);
   const textRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const dirty = title !== initial.title || summary !== initial.summary
+      || content !== initial.content || category !== initial.category
+      || tags !== initial.tags || editSummary !== "";
+    if (!dirty) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const now = Date.now();
+        const payload: EditorDraft = { title, summary, category, tags, content, editSummary, savedAt: now };
+        window.localStorage.setItem(draftKey, JSON.stringify(payload));
+        setDraftSavedAt(now);
+      } catch { /* quota/storage indisponível */ }
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [title, summary, category, tags, content, editSummary, draftKey, initial.title, initial.summary, initial.category, initial.tags, initial.content]);
+
+  const clearDraft = () => {
+    try { window.localStorage.removeItem(draftKey); } catch { /* sem storage */ }
+    setSavedDraft(null);
+    setDraftSavedAt(null);
+  };
+
+  const restoreDraft = () => {
+    if (!savedDraft) return;
+    setTitle(savedDraft.title);
+    setSummary(savedDraft.summary);
+    setCategory(savedDraft.category || "Geral");
+    setTags(savedDraft.tags);
+    setContent(savedDraft.content);
+    setEditSummary(savedDraft.editSummary ?? "");
+    setSavedDraft(null);
+  };
 
   const saveMut = useMutation({
     mutationFn: async () => {
@@ -1504,6 +1869,7 @@ function EditorForm({ nav, slug, initial }: {
         : await api.updateArticle({ slug, ...payload, editSummary: editSummary.trim() });
     },
     onSuccess: ({ slug: newSlug }) => {
+      clearDraft();
       queryClient.invalidateQueries();
       nav({ kind: "article", slug: newSlug, tab: "artigo" });
     },
@@ -1523,6 +1889,19 @@ function EditorForm({ nav, slug, initial }: {
     });
   };
 
+  const insertRaw = (snippet: string) => {
+    const el = textRef.current;
+    const start = el?.selectionStart ?? content.length;
+    const end = el?.selectionEnd ?? content.length;
+    const next = content.slice(0, start) + snippet + content.slice(end);
+    setContent(next);
+    requestAnimationFrame(() => {
+      el?.focus();
+      const pos = start + snippet.length;
+      el?.setSelectionRange(pos, pos);
+    });
+  };
+
   const onPickImage = async (file: File | undefined) => {
     if (!file) return;
     setUploading(true);
@@ -1530,7 +1909,7 @@ function EditorForm({ nav, slug, initial }: {
     try {
       const { url } = await uploadMedia(file);
       const alt = file.name.replace(/\.[^.]+$/, "").replace(/[\[\]()]/g, " ").trim() || "imagem";
-      insert(`\n![${alt}](${url})\n`, "", alt);
+      insertRaw(`\n![${alt}](${url})\n`);
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -1568,6 +1947,22 @@ function EditorForm({ nav, slug, initial }: {
           Leia as regras
         </button>.
       </p>
+      {savedDraft && (
+        <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-sm">
+          <span>
+            Há um rascunho salvo localmente ({new Date(savedDraft.savedAt).toLocaleString("pt-BR")}).
+          </span>
+          <span className="flex gap-2">
+            <button type="button" className={btnGhost} onClick={restoreDraft}>Restaurar rascunho</button>
+            <button type="button" className="text-xs text-[var(--danger)] underline" onClick={clearDraft}>Descartar</button>
+          </span>
+        </div>
+      )}
+      {draftSavedAt && (
+        <p className="mt-2 text-xs text-[var(--dim)]">
+          Rascunho salvo automaticamente neste navegador às {new Date(draftSavedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.
+        </p>
+      )}
       <ErrorNote message={error} />
       <form onSubmit={submit} className="mt-4 space-y-4">
         <div>
@@ -2142,9 +2537,10 @@ function AdminView({ nav }: { nav: Navigate }) {
             </span>
             <span className="ml-auto flex flex-wrap items-center gap-2">
               <label className="sr-only" htmlFor={`cargo-${u.id}`}>Cargo de {u.displayName}</label>
-              <select id={`cargo-${u.id}`} value={u.role} disabled={roleMut.isPending}
+              <select id={`cargo-${u.id}`} value={u.role}
+                disabled={roleMut.isPending || (!isBureaucrat && ROLE_RANK[u.role] >= ROLE_RANK.administrador)}
                 onChange={(e) => roleMut.mutate({ userId: u.id, role: e.target.value as Role })}
-                className="rounded-sm border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm">
+                className="rounded-sm border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm disabled:opacity-50">
                 <option value="editor">Editor</option>
                 <option value="revisor">Revisor</option>
                 {isBureaucrat && <option value="administrador">Administrador</option>}
@@ -2152,7 +2548,7 @@ function AdminView({ nav }: { nav: Navigate }) {
                 {!isBureaucrat && u.role === "administrador" && <option value="administrador">Administrador</option>}
                 {!isBureaucrat && u.role === "burocrata" && <option value="burocrata">Burocrata</option>}
               </select>
-              {u.role !== "burocrata" && (
+              {u.role !== "burocrata" && (isBureaucrat || ROLE_RANK[u.role] < ROLE_RANK.administrador) && (
                 <button type="button" className={btnGhost} disabled={blockMut.isPending}
                   onClick={() => blockMut.mutate({ userId: u.id, blocked: !u.blocked })}>
                   {u.blocked ? "Desbloquear" : "Bloquear"}
@@ -2269,7 +2665,7 @@ function HelpView({ page, nav }: { page: HelpPage; nav: Navigate }) {
             <h2>O que nunca aparece</h2>
             <ul>
               <li>Seu <strong>nome real</strong> não é guardado no perfil nem exibido em nenhuma página.</li>
-              <li>Nenhum e-mail, telefone ou documento é pedido ou mostrado.</li>
+              <li>Seu <strong>e-mail</strong> (usado apenas para entrar e recuperar a senha no site público) nunca é exibido em nenhuma página. Nenhum telefone ou documento é pedido.</li>
             </ul>
             <h2>Seus controles</h2>
             <ul>
@@ -2415,6 +2811,8 @@ function TurnstileBox({ siteKey, onToken }: { siteKey: string; onToken: (t: stri
         setFailed(true);
       }
     };
+    let scriptEl: HTMLScriptElement | null = null;
+    const onError = () => { if (!cancelled) setFailed(true); };
     if (window.turnstile) {
       render();
     } else {
@@ -2422,19 +2820,28 @@ function TurnstileBox({ siteKey, onToken }: { siteKey: string; onToken: (t: stri
       let script = document.querySelector<HTMLScriptElement>(
         'script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]',
       );
+      if (script && attempt > 0) {
+        script.remove();
+        script = null;
+      }
       if (!script) {
         script = document.createElement("script");
         script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
         script.async = true;
         document.head.appendChild(script);
       }
+      scriptEl = script;
       script.addEventListener("load", render);
-      script.addEventListener("error", () => { if (!cancelled) setFailed(true); });
+      script.addEventListener("error", onError);
       // Se o script já tinha carregado entre a checagem e o listener:
       if (window.turnstile) render();
     }
     return () => {
       cancelled = true;
+      if (scriptEl) {
+        scriptEl.removeEventListener("load", render);
+        scriptEl.removeEventListener("error", onError);
+      }
       if (widgetId) window.turnstile?.remove?.(widgetId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2459,7 +2866,9 @@ function TurnstileBox({ siteKey, onToken }: { siteKey: string; onToken: (t: stri
   );
 }
 
-function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) {
+function AuthView({ mode, resetToken, nav }: {
+  mode: "login" | "register" | "forgot" | "reset"; resetToken?: string; nav: Navigate;
+}) {
   const queryClient = useQueryClient();
   const { turnstileSiteKey } = useContext(AuthModeContext);
   const [email, setEmail] = useState("");
@@ -2474,18 +2883,55 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
   // o token já usado e a pessoa fica presa no erro anti-robô).
   const [turnstileRound, setTurnstileRound] = useState(0);
   const [error, setError] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
   const isRegister = mode === "register";
+  const isForgot = mode === "forgot";
+  const isReset = mode === "reset";
 
   const mut = useMutation({
-    mutationFn: async () => isRegister
-      ? await authApi.register({
-          email: email.trim(), password, passwordConfirm, displayName: displayName.trim(),
-          bootstrapToken: bootstrapToken.trim() || undefined,
+    mutationFn: async () => {
+      if (isForgot) {
+        return await authApi.forgotPassword({
+          email: email.trim(),
           turnstileToken: turnstileToken || undefined,
-        })
-      : await authApi.login({ email: email.trim(), password, turnstileToken: turnstileToken || undefined }),
-    onSuccess: () => { queryClient.invalidateQueries(); nav({ kind: "home" }); },
+        });
+      }
+      if (isReset) {
+        return await authApi.resetPassword({
+          token: resetToken ?? "",
+          newPassword: password,
+          passwordConfirm,
+        });
+      }
+      return isRegister
+        ? await authApi.register({
+            email: email.trim(), password, passwordConfirm, displayName: displayName.trim(),
+            bootstrapToken: bootstrapToken.trim() || undefined,
+            turnstileToken: turnstileToken || undefined,
+          })
+        : await authApi.login({ email: email.trim(), password, turnstileToken: turnstileToken || undefined });
+    },
+    onSuccess: (res) => {
+      setError("");
+      if (isForgot) {
+        setSuccessMsg("message" in res && res.message
+          ? res.message
+          : "Se existir uma conta com esse e-mail, enviamos um link para redefinir a senha.");
+        setTurnstileToken("");
+        setTurnstileRound((r) => r + 1);
+        return;
+      }
+      if (isReset) {
+        setSuccessMsg("Senha redefinida com sucesso! Outras sessões foram encerradas. Já pode entrar com a nova senha.");
+        setPassword("");
+        setPasswordConfirm("");
+        return;
+      }
+      queryClient.invalidateQueries();
+      nav({ kind: "home" });
+    },
     onError: (e) => {
+      setSuccessMsg("");
       setError(errText(e));
       setTurnstileToken("");
       setTurnstileRound((r) => r + 1);
@@ -2494,9 +2940,28 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    setSuccessMsg("");
     // Todas as validações locais acontecem ANTES do envio: assim um erro de
     // digitação (ex.: senhas diferentes) não consome o token anti-robô,
     // que é de uso único.
+    if (isForgot) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError("Informe um e-mail válido."); return; }
+      if (turnstileSiteKey && !turnstileToken) { setError("Complete a verificação anti-robô abaixo."); return; }
+      setError("");
+      mut.mutate();
+      return;
+    }
+    if (isReset) {
+      if (!resetToken) { setError("Este link de redefinição é inválido ou expirou. Peça um novo link."); return; }
+      if (password.length < 10) { setError("A nova senha precisa de pelo menos 10 caracteres."); return; }
+      if (password !== passwordConfirm) {
+        setError("As senhas não coincidem. Confira os dois campos e tente de novo.");
+        return;
+      }
+      setError("");
+      mut.mutate();
+      return;
+    }
     if (isRegister && displayName.trim().length < 2) { setError("Escolha um pseudônimo com pelo menos 2 caracteres — ou gere um no botão “Gerar pseudônimo”."); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError("Informe um e-mail válido."); return; }
     if (password.length < 10) { setError("A senha precisa de pelo menos 10 caracteres."); return; }
@@ -2509,71 +2974,130 @@ function AuthView({ mode, nav }: { mode: "login" | "register"; nav: Navigate }) 
     mut.mutate();
   };
 
+  const heading = isRegister
+    ? "Criar conta"
+    : isForgot
+      ? "Recuperar senha"
+      : isReset
+        ? "Redefinir senha"
+        : "Entrar na Brasilpédia";
+  const subtitle = isRegister
+    ? "Conta gratuita. Seu e-mail serve só para entrar — nunca é exibido. Você contribui sob pseudônimo."
+    : isForgot
+      ? "Informe o e-mail da sua conta. Enviaremos um link de uso único válido por 1 hora."
+      : isReset
+        ? "Escolha uma nova senha para sua conta. As sessões antigas serão encerradas."
+        : "Bem-vindo(a) de volta. Ler é livre sem conta; entrar é para contribuir.";
+
   return (
     <div className="mx-auto max-w-md pt-8">
       <h1 className="border-b border-[var(--border)] pb-2 text-center font-serif text-3xl font-normal">
-        {isRegister ? "Criar conta" : "Entrar na Brasilpédia"}
+        {heading}
       </h1>
       <p className="mt-3 text-center text-sm text-[var(--dim)]">
-        {isRegister
-          ? "Conta gratuita. Seu e-mail serve só para entrar — nunca é exibido. Você contribui sob pseudônimo."
-          : "Bem-vindo(a) de volta. Ler é livre sem conta; entrar é para contribuir."}
+        {subtitle}
       </p>
       <ErrorNote message={error} />
-      <form onSubmit={submit} className="mt-5 space-y-4 border border-[var(--border-soft)] bg-[var(--surface)] px-5 py-5">
-        {isRegister && (
-          <PseudonymField id="auth-pseudonimo" value={displayName}
-            onChange={setDisplayName} autoComplete="nickname" />
-        )}
-        <div>
-          <label htmlFor="auth-email" className="font-medium">E-mail</label>
-          <input id="auth-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
-            autoComplete="email" maxLength={254} className={`${inputCls} mt-1`} />
-        </div>
-        <PasswordField id="auth-senha" label="Senha" value={password} onChange={setPassword}
-          autoComplete={isRegister ? "new-password" : "current-password"}
-          showStrength={isRegister} />
-        {isRegister && (
-          <div>
-            <PasswordField id="auth-senha-confirmar" label="Confirmar senha"
-              value={passwordConfirm} onChange={setPasswordConfirm}
-              autoComplete="new-password" />
-            <p aria-live="polite" className="mt-1 text-xs">
-              {passwordConfirm.length > 0 && (password === passwordConfirm
-                ? <span className="font-medium text-emerald-700">✓ As senhas coincidem.</span>
-                : <span className="text-[var(--danger)]">As senhas ainda não coincidem.</span>)}
-            </p>
-          </div>
-        )}
-        {isRegister && !showBootstrap && (
-          <button type="button" className="text-xs wiki-link" onClick={() => setShowBootstrap(true)}>
-            Tenho um código de fundação ou de convite
+      {successMsg && (
+        <p role="status" className="my-3 border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+          {successMsg}
+        </p>
+      )}
+      {isReset && successMsg ? (
+        <div className="mt-5 border border-[var(--border-soft)] bg-[var(--surface)] px-5 py-5 text-center">
+          <button type="button" className={`${btnPrimary} w-full py-2.5`}
+            onClick={() => nav({ kind: "auth", mode: "login" })}>
+            Ir para Entrar
           </button>
-        )}
-        {isRegister && showBootstrap && (
-          <div>
-            <label htmlFor="auth-fundacao" className="font-medium">Código de fundação ou de convite</label>
-            <input id="auth-fundacao" value={bootstrapToken} onChange={(e) => setBootstrapToken(e.target.value)}
-              autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-              maxLength={200} className={`${inputCls} mono-code mt-1`} />
-            <p className="mt-1 text-xs text-[var(--dim)]">
-              O código de fundação cria a primeira conta de burocrata, de quem hospeda a wiki.
-              Um código de convite temporário, gerado pela administração, já entra com o cargo
-              que ele concede. Se você não recebeu um código, deixe vazio — a conta comum é de editor.
-              No código de fundação, maiúsculas, hífens e espaços não importam; use sempre o
-              código mais recente, pois os antigos são revogados.
-            </p>
-          </div>
-        )}
-        <TurnstileBox key={turnstileRound} siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
-        <button type="submit" className={`${btnPrimary} w-full py-2.5`} disabled={mut.isPending}>
-          {mut.isPending ? "Aguarde…" : isRegister ? "Criar minha conta" : "Entrar"}
-        </button>
-      </form>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="mt-5 space-y-4 border border-[var(--border-soft)] bg-[var(--surface)] px-5 py-5">
+          {isRegister && (
+            <PseudonymField id="auth-pseudonimo" value={displayName}
+              onChange={setDisplayName} autoComplete="nickname" />
+          )}
+          {!isReset && (
+            <div>
+              <label htmlFor="auth-email" className="font-medium">E-mail</label>
+              <input id="auth-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+                autoComplete="email" maxLength={254} className={`${inputCls} mt-1`} />
+            </div>
+          )}
+          {!isForgot && (
+            <PasswordField id="auth-senha" label={isReset ? "Nova senha" : "Senha"} value={password} onChange={setPassword}
+              autoComplete={isRegister || isReset ? "new-password" : "current-password"}
+              showStrength={isRegister || isReset} />
+          )}
+          {mode === "login" && (
+            <div className="-mt-2 text-right">
+              <button type="button" className="text-xs wiki-link"
+                onClick={() => nav({ kind: "auth", mode: "forgot" })}>
+                Esqueci minha senha
+              </button>
+            </div>
+          )}
+          {(isRegister || isReset) && (
+            <div>
+              <PasswordField id="auth-senha-confirmar" label={isReset ? "Confirmar nova senha" : "Confirmar senha"}
+                value={passwordConfirm} onChange={setPasswordConfirm}
+                autoComplete="new-password" />
+              <p aria-live="polite" className="mt-1 text-xs">
+                {passwordConfirm.length > 0 && (password === passwordConfirm
+                  ? <span className="font-medium text-emerald-700">✓ As senhas coincidem.</span>
+                  : <span className="text-[var(--danger)]">As senhas ainda não coincidem.</span>)}
+              </p>
+            </div>
+          )}
+          {isRegister && !showBootstrap && (
+            <button type="button" className="text-xs wiki-link" onClick={() => setShowBootstrap(true)}>
+              Tenho um código de fundação ou de convite
+            </button>
+          )}
+          {isRegister && showBootstrap && (
+            <div>
+              <label htmlFor="auth-fundacao" className="font-medium">Código de fundação ou de convite</label>
+              <input id="auth-fundacao" value={bootstrapToken} onChange={(e) => setBootstrapToken(e.target.value)}
+                autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                maxLength={200} className={`${inputCls} mono-code mt-1`} />
+              <p className="mt-1 text-xs text-[var(--dim)]">
+                O código de fundação cria a primeira conta de burocrata, de quem hospeda a wiki.
+                Um código de convite temporário, gerado pela administração, já entra com o cargo
+                que ele concede. Se você não recebeu um código, deixe vazio — a conta comum é de editor.
+                No código de fundação, maiúsculas, hífens e espaços não importam; use sempre o
+                código mais recente, pois os antigos são revogados.
+              </p>
+            </div>
+          )}
+          {!isReset && (
+            <TurnstileBox key={turnstileRound} siteKey={turnstileSiteKey} onToken={setTurnstileToken} />
+          )}
+          <button type="submit" className={`${btnPrimary} w-full py-2.5`} disabled={mut.isPending}>
+            {mut.isPending
+              ? "Aguarde…"
+              : isRegister
+                ? "Criar minha conta"
+                : isForgot
+                  ? "Enviar link de redefinição"
+                  : isReset
+                    ? "Redefinir senha"
+                    : "Entrar"}
+          </button>
+        </form>
+      )}
       <p className="mt-4 text-center text-sm">
         {isRegister ? (
           <>Já tem conta?{" "}
             <button type="button" className="wiki-link" onClick={() => nav({ kind: "auth", mode: "login" })}>Entrar</button>
+          </>
+        ) : isForgot || isReset ? (
+          <>
+            <button type="button" className="wiki-link" onClick={() => nav({ kind: "auth", mode: "login" })}>Voltar para Entrar</button>
+            {isReset && (
+              <>
+                {" · "}
+                <button type="button" className="wiki-link" onClick={() => nav({ kind: "auth", mode: "forgot" })}>Pedir novo link</button>
+              </>
+            )}
           </>
         ) : (
           <>Ainda não tem conta?{" "}

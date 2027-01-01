@@ -33,6 +33,8 @@ export interface AuthApi {
   changePassword(args: {
     currentPassword: string; newPassword: string; passwordConfirm?: string;
   }): Promise<{ ok: true }>;
+  forgotPassword(args: { email: string; turnstileToken?: string }): Promise<{ ok: true; message: string }>;
+  resetPassword(args: { token: string; newPassword: string; passwordConfirm: string }): Promise<{ ok: true }>;
 }
 
 const cloudflareOnly = async (): Promise<never> => {
@@ -44,6 +46,8 @@ export const authApi: AuthApi = {
   login: cloudflareOnly,
   logout: cloudflareOnly,
   changePassword: cloudflareOnly,
+  forgotPassword: cloudflareOnly,
+  resetPassword: cloudflareOnly,
 };
 
 export const uploadMedia: (file: File) => Promise<{ url: string }> = cloudflareOnly;
