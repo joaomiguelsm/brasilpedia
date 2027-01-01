@@ -4,7 +4,7 @@
 -- Senhas: apenas hash PBKDF2-SHA256 com salt por usuário.
 -- Sessões: apenas o SHA-256 do token do cookie.
 
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   public_id TEXT,
   email TEXT,
@@ -20,25 +20,25 @@ CREATE TABLE users (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX users_public_id_idx ON users (public_id);
-CREATE UNIQUE INDEX users_email_idx ON users (email);
+CREATE UNIQUE INDEX IF NOT EXISTS users_public_id_idx ON users (public_id);
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_idx ON users (email);
 
-CREATE TABLE sessions (
+CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );
-CREATE INDEX sessions_user_idx ON sessions (user_id);
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions (user_id);
 
-CREATE TABLE auth_attempts (
+CREATE TABLE IF NOT EXISTS auth_attempts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   bucket TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
-CREATE INDEX auth_attempts_bucket_idx ON auth_attempts (bucket, created_at);
+CREATE INDEX IF NOT EXISTS auth_attempts_bucket_idx ON auth_attempts (bucket, created_at);
 
-CREATE TABLE articles (
+CREATE TABLE IF NOT EXISTS articles (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slug TEXT NOT NULL,
   title TEXT NOT NULL,
@@ -53,9 +53,9 @@ CREATE TABLE articles (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX articles_slug_idx ON articles (slug);
+CREATE UNIQUE INDEX IF NOT EXISTS articles_slug_idx ON articles (slug);
 
-CREATE TABLE revisions (
+CREATE TABLE IF NOT EXISTS revisions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   article_id INTEGER NOT NULL,
   editor_id TEXT NOT NULL,
@@ -68,10 +68,10 @@ CREATE TABLE revisions (
   edit_summary TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
-CREATE INDEX revisions_article_idx ON revisions (article_id, id);
-CREATE INDEX revisions_editor_idx ON revisions (editor_id, id);
+CREATE INDEX IF NOT EXISTS revisions_article_idx ON revisions (article_id, id);
+CREATE INDEX IF NOT EXISTS revisions_editor_idx ON revisions (editor_id, id);
 
-CREATE TABLE comments (
+CREATE TABLE IF NOT EXISTS comments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   article_id INTEGER NOT NULL,
   author_id TEXT NOT NULL,
@@ -80,18 +80,18 @@ CREATE TABLE comments (
   deleted INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
-CREATE INDEX comments_article_idx ON comments (article_id, id);
+CREATE INDEX IF NOT EXISTS comments_article_idx ON comments (article_id, id);
 
-CREATE TABLE watchlist (
+CREATE TABLE IF NOT EXISTS watchlist (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id TEXT NOT NULL,
   article_id INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX watchlist_user_article_idx ON watchlist (user_id, article_id);
+CREATE UNIQUE INDEX IF NOT EXISTS watchlist_user_article_idx ON watchlist (user_id, article_id);
 
 -- Metadados das imagens guardadas no R2 (bucket livrepedia-media).
-CREATE TABLE media (
+CREATE TABLE IF NOT EXISTS media (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   r2_key TEXT NOT NULL,
   owner_id TEXT NOT NULL,
@@ -99,5 +99,5 @@ CREATE TABLE media (
   size INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX media_key_idx ON media (r2_key);
-CREATE INDEX media_owner_idx ON media (owner_id);
+CREATE UNIQUE INDEX IF NOT EXISTS media_key_idx ON media (r2_key);
+CREATE INDEX IF NOT EXISTS media_owner_idx ON media (owner_id);
